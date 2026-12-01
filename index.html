@@ -733,6 +733,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       var m = state.moves[id]; if (!m) return { blocked: 'العملية دي مش موجودة.' };
       if (m.invoiceId) return { blocked: 'الحركة دي تابعة لفاتورة. لو عاوز تلغيها، الغي الفاتورة نفسها من شاشة الفواتير.' };
       docs.push(['moves', id]);
+      if (m.xchg) arr(state.moves).forEach(function (x) { if (x.xchg === m.xchg) { docs.push(['moves', x.id]); arr(state.money).forEach(function (y) { if (y.pmove === x.id) docs.push(['money', y.id]); }); } });
       if (m.moneyId && state.money[m.moneyId]) docs.push(['money', m.moneyId]);
       if (m.cogsId && state.money[m.cogsId]) docs.push(['money', m.cogsId]);
       arr(state.money).forEach(function (x) { if (x.pmove === id) docs.push(['money', x.id]); });
@@ -1064,7 +1065,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       inf.bad.forEach(function (b) { alerts.push({ it: it, r: b }); });
     });
     alerts.sort(function (a, b) { return a.r.q - b.r.q; });
-    var gross = inc - cogs, net = gross - exp;
+    var gross = inc - cogs, net = gross - exp + (F0.adjV || 0) + (F0.xV || 0);
     var empty = !items.length && !arr(state.money).length;
     var hasSample = items.some(function (i) { return i.sample; });
     var h = '';
@@ -1085,6 +1086,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<div class="line"><dt>تكلفة المبيعات</dt><dd class="bad">' + money(cogs) + '</dd></div>' +
       '<div class="line"><dt>مجمل الربح</dt><dd class="' + (gross < 0 ? 'bad' : 'good') + '">' + signed(gross) + '</dd></div>' +
       '<div class="line"><dt>المصروفات</dt><dd class="bad">' + money(exp) + '</dd></div>' +
+      (F0.adjV ? '<div class="line"><dt>فروق الجرد (' + (F0.adjV < 0 ? 'عجز' : 'زيادة') + ')</dt><dd class="' + (F0.adjV < 0 ? 'bad' : 'good') + '">' + signed(F0.adjV) + '</dd></div>' : '') +
+      (F0.xV ? '<div class="line"><dt>فروق الاستبدال مع الموردين</dt><dd class="' + (F0.xV < 0 ? 'bad' : 'good') + '">' + signed(F0.xV) + '</dd></div>' : '') +
       '<div class="line total"><dt>صافي الربح</dt><dd class="' + (net < 0 ? 'bad' : 'good') + '">' + signed(net) + '</dd></div>' +
       '</dl>' +
       '<p class="hint">تكلفة المبيعات هي سعر شراء القطع اللي اتباعت بس، بسعر الشراء وقت البيع. الإيراد بيتحسب من يوم الفاتورة حتى لو لسه ماتحصّلش.</p>' +
@@ -1181,7 +1184,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return '<ul class="list">' + list.map(function (m) {
       var it = state.items[m.itemId];
       var cls = m.type === 'in' ? 'p-in' : m.type === 'out' ? 'p-sold' : 'p-adj';
-      var lbl = m.type === 'in' ? 'وارد' : m.type === 'out' ? (m.gift ? 'هدية دعاية' : 'صادر') : 'جرد';
+      var lbl = m.type === 'in' ? 'وارد' : m.type === 'out' ? (m.gift ? 'هدية دعاية' : m.xchg ? 'استبدال' : 'صادر') : (m.xchg ? 'استبدال' : 'جرد');
       var vr = it ? vars(it) : null, c = m.color || DC, co0 = { hex: DHEX };
       if (vr) vr.colors.forEach(function (x) { if (x.name === c) co0 = x; });
       var who = (withItem ? '<b>' + esc(it ? it.name : 'صنف محذوف') + '</b> · ' : '') + cdot(co0, true) + ' ' + esc(dn(c)) + (m.size && m.size !== DS ? ' · <bdi>' + esc(m.size) + '</bdi>' : '');
@@ -1301,7 +1304,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<div class="mbtns">' +
       '<button type="button" class="btn primary" data-act="mv" data-type="in" data-id="' + it.id + '" data-c="' + esc(sc.c) + '" data-s="' + esc(sc.s) + '">+ وارد</button>' +
       '<button type="button" class="btn" data-act="mv" data-type="out" data-id="' + it.id + '" data-c="' + esc(sc.c) + '" data-s="' + esc(sc.s) + '">− صادر</button>' +
-      '<button type="button" class="btn" data-act="mv" data-type="adj" data-id="' + it.id + '" data-c="' + esc(sc.c) + '" data-s="' + esc(sc.s) + '">جرد</button></div></section>';
+      '<button type="button" class="btn" data-act="mv" data-type="adj" data-id="' + it.id + '" data-c="' + esc(sc.c) + '" data-s="' + esc(sc.s) + '">جرد</button>' +
+      '<button type="button" class="btn" data-act="xchg" data-id="' + it.id + '" data-c="' + esc(sc.c) + '" data-s="' + esc(sc.s) + '">استبدال مع مورد</button></div></section>';
 
     var mv = arr(state.moves).filter(function (m) { return m.itemId === it.id; }).sort(recentFirst).slice(0, 10);
     if (mv.length) h += '<section class="panel" aria-labelledby="h-mv"><h2 id="h-mv">آخر الحركات</h2>' + moveRows(mv, false) + '</section>';
@@ -2753,7 +2757,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v46 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v48 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3086,6 +3090,90 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return '<form id="mform" data-kind="move" data-type="' + type + '" data-id="' + it.id + '" novalidate>' +
       '<h2 id="mtitle">' + titles[type] + ': ' + esc(it.name) + '</h2>' + pick + body + dateNote() + actions('') + '</form>';
   }
+  /* supplier exchange: pieces go back, other pieces come in; the price difference is paid to / refunded by the supplier */
+  function xchgHtml(it, c0, s0) {
+    var vr = vars(it);
+    c0 = c0 || vr.colors[0].name; s0 = s0 || vr.sizes[0];
+    if (!vr.colors.some(function (c) { return c.name === c0; })) c0 = vr.colors[0].name;
+    if (vr.sizes.indexOf(s0) === -1) s0 = vr.sizes[0];
+    var c1 = c0; vr.colors.forEach(function (c) { if (c1 === c0 && c.name !== c0) c1 = c.name; });
+    state.mvctx = { id: it.id, type: 'xchg' };
+    var pick = function (id, cv, sv) {
+      return '<div class="row2"><div class="field"><label for="' + id + '-c">اللون</label><select id="' + id + '-c">' +
+        vr.colors.map(function (c) { return '<option value="' + esc(c.name) + '"' + (c.name === cv ? ' selected' : '') + '>' + esc(dn(c.name)) + '</option>'; }).join('') + '</select></div>' +
+        '<div class="field"><label for="' + id + '-s">المقاس</label><select id="' + id + '-s">' +
+        vr.sizes.map(function (x) { return '<option value="' + esc(x) + '"' + (x === sv ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></div></div>';
+    };
+    return '<form id="mform" data-kind="xchg" data-id="' + it.id + '" novalidate>' +
+      '<h2 id="mtitle">استبدال مع مورد: ' + esc(it.name) + '</h2>' +
+      '<p class="hint">رجّعت قطع للمورد وخدت بدلها قطع تانية. لو سعر الشراء اختلف: الأغلى هو اللي يدفع الفرق (تدفعه للمورد، أو المورد يرجّعه لك). مفيش مكسب ولا خسارة في الأرباح.</p>' +
+      '<div class="field"><label for="x-sup">المورد (مطلوب)</label><input id="x-sup" list="suplist" autocomplete="off"><datalist id="suplist">' +
+        arr(state.suppliers).sort(byName).map(function (x) { return '<option value="' + esc(x.name) + '">' + esc(supCode(x)) + '</option>'; }).join('') + '</datalist></div>' +
+      '<h3 style="font-size:14px;margin:6px 0 0">اللي رجّعته للمورد</h3>' + pick('x-o', c0, s0) +
+      '<div class="field"><label for="x-oq">الكمية</label><input id="x-oq" inputmode="decimal" autocomplete="off"></div><p class="meta" id="x-oav"></p>' +
+      '<h3 style="font-size:14px;margin:6px 0 0">اللي استلمته بدله</h3>' + pick('x-i', c1, s0) +
+      '<div class="row2"><div class="field"><label for="x-iq">الكمية</label><input id="x-iq" inputmode="decimal" autocomplete="off"></div>' +
+      '<div class="field"><label for="x-ic">سعر شراء القطعة الجديدة</label><input id="x-ic" inputmode="decimal" value="' + (cpOf(it, c1).cost || '') + '" autocomplete="off"></div></div>' +
+      '<p class="total" id="x-sum"></p><p class="meta" id="x-hint"></p><div id="x-settle" data-dir="0"></div>' +
+      dateNote() + actions('') + '</form>';
+  }
+  function xchgCalc() {
+    var ctx = state.mvctx, it = ctx && state.items[ctx.id]; if (!it || !$('#x-o-c')) return null;
+    var oc = $('#x-o-c').value, os = $('#x-o-s').value, oq = optNum($('#x-oq').value), iq = optNum($('#x-iq').value), ic = optNum($('#x-ic').value);
+    var cur = stockMap().v[vkey(it.id, oc, os)] || 0, ok = oq > 0 && iq > 0 && !isNaN(ic) && ic >= 0;
+    var vo = ok ? r2(oq * cpOf(it, oc).cost) : 0, vi = ok ? r2(iq * ic) : 0;
+    return { it: it, oc: oc, os: os, oq: oq, iq: iq, ic: ic, cur: cur, ok: ok, vo: vo, vi: vi, d: r2(vi - vo) };
+  }
+  function xchgUpdate(t) {
+    var c = xchgCalc(); if (!c) return;
+    if (t && t.id === 'x-i-c' && $('#x-ic')) { $('#x-ic').value = cpOf(c.it, $('#x-i-c').value).cost || ''; c = xchgCalc(); }
+    $('#x-oav').innerHTML = 'المتاح من اللي هترجّعه: <b><bdi>' + fmt(c.cur) + '</bdi></b> قطعة';
+    var box = $('#x-settle'); if (!c.ok) { $('#x-sum').textContent = ''; $('#x-hint').textContent = ''; box.innerHTML = ''; box.dataset.dir = '0'; return; }
+    var dir = c.d > 0.004 ? 1 : c.d < -0.004 ? -1 : 0;
+    $('#x-sum').textContent = 'قيمة اللي رجع ' + fmt(c.vo) + ' · قيمة اللي دخل ' + fmt(c.vi) + ' · الفرق ' + fmt(Math.abs(c.d)) + ' ج.م';
+    $('#x-hint').textContent = dir === 0 ? 'مفيش فرق في السعر، مفيش فلوس تتدفع ولا تترد.' : dir > 0 ? 'القطع الجديدة أغلى: الفرق ده لازم تدفعه للمورد.' : 'القطع الجديدة أرخص: الفرق ده المورد يرجّعه لك.';
+    if (box.dataset.dir !== String(dir)) {
+      box.dataset.dir = String(dir);
+      box.innerHTML = dir > 0 ? '<div class="row2"><div class="field"><label for="x-paid">المدفوع للمورد حالياً (ج.م)</label><input id="x-paid" inputmode="decimal" autocomplete="off"></div>' + methodSel('x-pm', 'cash', 'اندفع من') + '</div><p class="meta">اللي ماتدفعش بيتسجل آجل على حساب المورد.</p>'
+        : dir < 0 ? methodSel('x-pm', 'cash', 'المورد رجّع الفرق في', '<option value="credit">يتخصم من حسابي عند المورد</option>') : '';
+    }
+    var pd = $('#x-paid'); if (pd && !pd.dataset.touched) pd.value = String(Math.abs(c.d));
+    if (t && t.id === 'x-paid') t.dataset.touched = '1';
+  }
+  async function saveXchg(f) {
+    var c = xchgCalc(); if (!c) { closeModal(); return; }
+    var it = c.it, ic = $('#x-i-c').value, is = $('#x-i-s').value, sname = $('#x-sup').value.trim();
+    var date = $('#f-date').value || today(), note = $('#f-note').value.trim();
+    if (!sname) return err('اكتب اسم المورد.', 'x-sup');
+    if (!(c.oq > 0)) return err('اكتب الكمية اللي رجّعتها.', 'x-oq');
+    if (c.oq > c.cur + 1e-9) return err('المتاح ' + fmt(c.cur) + ' قطعة بس من اللون والمقاس ده.', 'x-oq');
+    if (!(c.iq > 0)) return err('اكتب الكمية اللي استلمتها.', 'x-iq');
+    if (isNaN(c.ic) || c.ic < 0) return err('سعر الشراء لازم يكون رقم.', 'x-ic');
+    if (c.oc === ic && c.os === is) return err('اللون والمقاس اللي استلمته لازم يختلف عن اللي رجّعته.', 'x-i-c');
+    var D = c.d, paid = 0, method = $('#x-pm') ? $('#x-pm').value : 'cash';
+    if (D > 0.004) { paid = optNum($('#x-paid').value); if (isNaN(paid)) paid = 0; if (paid < 0 || paid > D + 0.004) return err('المدفوع لازم يكون بين صفر و ' + fmt(D) + '.', 'x-paid'); }
+    var sp = findSup(sname);
+    if (D < -0.004 && method === 'credit') { if (!sp || supStats(sp.id).due < -D - 0.004) return err('حساب المورد عندك أقل من فرق ' + fmt(-D) + '. اختار خزنة أو فودافون أو انستا.', 'x-pm'); }
+    state.saving = true; $('#f-save').disabled = true;
+    try {
+      var xid = uid(), inMid = uid(), tail = note ? ': ' + note : '';
+      await put('moves', uid(), { itemId: it.id, color: c.oc, size: c.os, type: 'out', qty: -c.oq, price: 0, cost: cpOf(it, c.oc).cost, date: date, note: 'استبدال مع المورد (راجع)' + tail, xchg: xid, ts: Date.now() });
+      await put('moves', inMid, { itemId: it.id, color: ic, size: is, type: 'in', qty: c.iq, price: 0, cost: c.ic, date: date, note: 'استبدال مع المورد (مستلم)' + tail, xchg: xid, ts: Date.now() + 1 });
+      if (D > 0.004) await recordPurchase(sname, r2(D), r2(paid), method, date, 'فرق استبدال' + tail, inMid);
+      else if (D < -0.004) {
+        var supId = sp ? sp.id : uid(); if (!sp) await put('suppliers', supId, { name: sname, phone: '', sno: nextSno(), ts: Date.now() });
+        var base = { kind: 'expense', category: 'مشتريات بضاعة', stock: true, supplierId: supId, note: 'استرداد فرق استبدال' + tail, date: date, ts: Date.now(), pmove: inMid, amount: r2(D) };
+        await put('money', uid(), method === 'credit' ? Object.assign({ method: 'credit', credit: true }, base) : Object.assign({ method: method }, base));
+      }
+      if (c.ic > 0 && c.ic !== cpOf(it, ic).cost) {
+        var nit = clean(it);
+        if ((it.colors || []).some(function (k) { return k.name === ic; })) nit.colors = it.colors.map(function (k) { return k.name === ic ? Object.assign({}, k, { cost: c.ic }) : k; });
+        else nit.cost = c.ic;
+        await put('items', it.id, nit);
+      }
+      state.sel = { c: ic, s: is }; closeModal(); render(); toast('اتسجل الاستبدال.');
+    } catch (e) { fail(e); state.saving = false; var sb = $('#f-save'); if (sb) sb.disabled = false; }
+  }
   /* one-step stock-in: every color x size at once, supplier required */
   function batchInHtml(it) {
     var vr = vars(it), ss = vr.sizes, cs = vr.colors;
@@ -3243,14 +3331,18 @@ form { display: flex; flex-direction: column; gap: 14px; }
       else if (x.moveId || x.stock) buys += x.amount;
       else { exp += x.amount; cats[x.category] = (cats[x.category] || 0) + x.amount; }
     });
-    var gifts = 0;
+    var gifts = 0, adjV = 0, xV = 0;
     arr(state.moves).forEach(function (m) {
-      if (m.type !== 'out' || !inR(m.date, r)) return;
+      if (!inR(m.date, r)) return;
+      var mv = (Number(m.qty) || 0) * (Number(m.cost) || 0);
+      if (m.xchg) return;
+      if (m.type === 'adj') { adjV += mv; return; }
+      if (m.type !== 'out') return;
       var c = (-m.qty) * (m.cost || 0);
       if (m.gift) gifts += c; else cogs += c;
     });
     if (gifts > 0) { exp += gifts; cats[GIFTCAT] = (cats[GIFTCAT] || 0) + gifts; }
-    return { inc: inc, exp: exp, buys: buys, cogs: r2(cogs + cogsRet), gifts: r2(gifts), cats: cats };
+    return { inc: inc, exp: exp, buys: buys, cogs: r2(cogs + cogsRet), gifts: r2(gifts), adjV: r2(adjV), xV: r2(xV), cats: cats };
   }
 
   /* ---------- lists shared by screens and exports ---------- */
@@ -3534,9 +3626,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function repFin() {
     var r = range(state.period), F = periodFin(r), ALL = periodFin(range('all')), pos = 0, neg = 0;
     arr(state.money).forEach(function (x) { if (x.kind === 'income' && inR(x.date, r)) { if (x.amount >= 0) pos += x.amount; else neg += -x.amount; } });
-    var gross = r2(F.inc - F.cogs), net = r2(gross - F.exp);
+    var gross = r2(F.inc - F.cogs), net = r2(gross - F.exp + F.adjV + F.xV);
     var inc = [['إجمالي المبيعات', r2(pos)], ['مرتجعات المبيعات', -r2(neg)], ['صافي المبيعات', r2(F.inc)], ['تكلفة المبيعات (بعد المرتجعات)', -r2(F.cogs)], ['مجمل الربح', gross]];
     Object.keys(F.cats).sort(function (a, b) { return F.cats[b] - F.cats[a]; }).forEach(function (k) { inc.push(['مصروف: ' + k, -r2(F.cats[k])]); });
+    if (F.adjV) inc.push(['فروق الجرد (' + (F.adjV < 0 ? 'عجز' : 'زيادة') + ')', F.adjV]);
+    if (F.xV) inc.push(['فروق الاستبدال مع الموردين', F.xV]);
     inc.push(['صافي الربح', net]);
     /* balance sheet (to date) */
     var tr = treasury(), cash = r2(tr.cash + tr.voda + tr.insta), ar = dues().total, sh = 0;
@@ -3724,6 +3818,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   var ACTS = {
     'new-item': function () { state.draft = newDraft(null); openModal(itemModalHtml(), 'item'); },
     'edit-item': function (b) { var it = state.items[b.dataset.id]; if (it) { state.draft = newDraft(it); openModal(itemModalHtml(), 'item'); } },
+    'xchg': function (b) { var it = state.items[b.dataset.id]; if (it) openModal(xchgHtml(it, b.dataset.c, b.dataset.s), 'xchg'); },
     'mv': function (b) { var it = state.items[b.dataset.id]; if (it) openModal(b.dataset.type === 'in' ? batchInHtml(it) : moveModalHtml(b.dataset.type, it, b.dataset.c, b.dataset.s), 'move'); },
     'new-money': function (b) { openModal(moneyModalHtml('expense'), 'money'); },
     'close': closeModal,
@@ -3907,6 +4002,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var k = ev.target.dataset.kind;
     if ({ invoice: 'حفظ الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k] && offBlock({ invoice: 'الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k])) return;
     if (k === 'move' && ev.target.dataset.type !== 'in' && offBlock('حركات المخزون غير الوارد (صادر وجرد وهدايا)')) return;
+    if (k === 'xchg') { if (!offBlock('الاستبدال مع المورد')) saveXchg(ev.target); return; }
     if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else saveMoney(ev.target);
   });
   document.addEventListener('input', function (ev) {
@@ -3929,6 +4025,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       }
     }
     else if (state.modal === 'gsearch') { gsUpdate(); }
+    else if (state.modal === 'xchg') { xchgUpdate(t); }
     else if (state.modal === 'ordret') { updateRetHint(); }
     else if (state.modal === 'ordrcv') { if (t.id === 'r-loss') t.dataset.man = '1'; updateRcv(); }
     else if (state.modal === 'invoice') { if (t.id === 'v-cname') updateCinfo(); updateInvLive(); }
@@ -3946,6 +4043,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     else if (t.name === 'sys' && state.modal === 'item') switchSys(t.value);
     else if (t.name === 'rmode') { state.rmode = t.value; state.rfilter = 'all'; render(); }
     else if (t.id === 'f-color' || t.id === 'f-size') updateAvail();
+    else if (state.modal === 'xchg') { xchgUpdate(t); }
     else if (t.id === 'v-dm') { updateDm(); }
     else if (state.modal === 'invoice') {
       if (t.dataset && t.dataset.f === 'item') invItemChange(t);
