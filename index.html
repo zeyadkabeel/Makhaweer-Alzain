@@ -2757,7 +2757,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v48 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v49 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3672,15 +3672,21 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var capRows = [['رأس المال (إضافات الرصيد)', r2(cin)]];
     if (Math.abs(unrec) > 1) capRows.push(['مخزون أول المدة (بدون قيد شراء)', unrec]);
     capRows.push(['إجمالي رأس المال (ثابت، بيتغيّر بس لما تضيف رصيد)', capTotal], ['الأرباح التراكمية (من الأول لحد دلوقتي)', profitAll], ['المسحوبات', cout ? -r2(cout) : 0], ['صافي حقوق الملكية', E]);
+    var left = r2(profitAll - cout), freeCash = r2(cash - sup), canTake = Math.max(0, Math.min(left, freeCash));
+    var distRows = [['الأرباح التراكمية', profitAll], ['المسحوبات', cout ? -r2(cout) : 0], ['أرباح لسه ماتسحبتش (التراكمية − المسحوبات)', left],
+      ['الخزنة دلوقتي (كاش + فودافون + إنستا)', r2(cash)], ['ناقص: مستحق للموردين', -r2(sup)], ['سيولة فاضية بعد الموردين', freeCash],
+      ['المبلغ اللي تقدر تسحبه فعلًا دلوقتي (الأقل من الأرباح اللي ماتسحبتش والسيولة الفاضية)', r2(canTake)]];
+    if (ar > 0.004) distRows.push(['ملاحظة: مستحق من العملاء ولسه ماتحصّلش (جزء من الأرباح عندهم)', r2(ar)]);
     var secs = [
       { title: 'قائمة الدخل · ' + PERIODS[state.period], cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: inc },
       { title: 'المركز المالي · لحد دلوقتي', cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: bal },
       { title: 'رأس المال وحقوق الملكية · لحد دلوقتي', cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: capRows },
+      { title: 'المبلغ القابل للتوزيع · لحد دلوقتي', cols: [{ h: 'البند', w: 44 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: distRows },
       { title: 'مراجعة المعادلات (الفرق المسموح ١ جنيه)', cols: [{ h: 'المعادلة', w: 44 }, { h: 'المتوقع', w: 12, n: 1 }, { h: 'الفعلي', w: 12, n: 1 }, { h: 'الفرق', w: 10, n: 1 }, { h: 'النتيجة', w: 10 }], rows: chk }
     ];
     if (row.length) secs.push({ title: 'الفواتير اللي فيها فرق', cols: [{ h: 'الفاتورة', w: 9 }, { h: 'المعادلة', w: 38 }, { h: 'المتوقع', w: 11, n: 1 }, { h: 'الفعلي', w: 11, n: 1 }, { h: 'الفرق', w: 10, n: 1 }], rows: row });
     return mkDs({ title: 'القوائم المالية ومراجعة الحسابات', file: 'قوائم مالية - ' + today(), sheet: 'القوائم المالية', sub: 'الدخل: ' + PERIODS[state.period] + ' · المركز المالي والمراجعة: لحد دلوقتي',
-      kpi: [['صافي الربح', money(net), net < 0 ? 'bad' : 'good'], ['حقوق الملكية', money(E), E < 0 ? 'bad' : ''], ['مراجعة المعادلات', bad ? '<bdi>' + bad + '</bdi> فيها فرق' : 'كلها سليمة', bad ? 'bad' : 'good']], sections: secs });
+      kpi: [['صافي الربح', money(net), net < 0 ? 'bad' : 'good'], ['تقدر تسحب دلوقتي', money(r2(canTake)), canTake > 0 ? 'good' : ''], ['حقوق الملكية', money(E), E < 0 ? 'bad' : ''], ['مراجعة المعادلات', bad ? '<bdi>' + bad + '</bdi> فيها فرق' : 'كلها سليمة', bad ? 'bad' : 'good']], sections: secs });
   }
   function buildDs(key) {
     if (key === 'rep:fin') return repFin();
