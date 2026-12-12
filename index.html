@@ -1989,6 +1989,50 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ($('#v-shiplbl')) $('#v-shiplbl').textContent = m === 'self' ? 'مصاريف المواصلات (ج.م)' : 'مبلغ الشحن (ج.م)';
   }
   function shipNames() { var u = {}; arr(state.invoices).forEach(function (i) { if (i.shipco) u[i.shipco] = 1; }); return Object.keys(u).sort(); }
+  function waPhone(iv) {
+    var cu = iv.customerId && state.customers[iv.customerId], ph = String((cu && cu.phone) || '').replace(/[^0-9]/g, '');
+    if (ph.indexOf('00') === 0) ph = ph.slice(2); else if (ph.charAt(0) === '0') ph = '20' + ph.slice(1);
+    return ph;
+  }
+  function waImageBlob(iv) {
+    return (async function () {
+      if (!window.html2canvas) throw new Error('lib');
+      var box = document.createElement('div');
+      box.style.cssText = 'position:fixed;left:-10000px;top:0;width:380px;background:#fdf9f1;z-index:-1';
+      box.innerHTML = invoicePdfHtml(iv); document.body.appendChild(box);
+      try {
+        if (document.fonts && document.fonts.load) { try { await Promise.all([document.fonts.load('400 14px "IBM Plex Sans Arabic"'), document.fonts.load('700 14px "IBM Plex Sans Arabic"'), document.fonts.load('700 32px "Readex Pro"')]); } catch (e) {} }
+        await Promise.all(Array.prototype.map.call(box.querySelectorAll('img'), function (im) { return im.decode ? im.decode().catch(function () {}) : null; }));
+        var canvas = await window.html2canvas(box.firstElementChild, { scale: 2.5, backgroundColor: '#fdf9f1', useCORS: true });
+        return await new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error('blob')); }, 'image/png'); });
+      } finally { box.remove(); }
+    })();
+  }
+  function closeWaSheet() { var o = document.getElementById('waov'); if (o) { var im = o.querySelector('img'); if (im && im.src.indexOf('blob:') === 0) URL.revokeObjectURL(im.src); o.remove(); } }
+  function showWaSheet(copied, opened) {
+    closeWaSheet(); var c = state.waimg; if (!c) return;
+    var canShare = false; try { canShare = !!(navigator.canShare && navigator.canShare({ files: [new File([c.blob], c.name, { type: 'image/png' })] })); } catch (e) {}
+    var o = document.createElement('div'); o.id = 'waov'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true');
+    o.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(20,16,10,.72);display:flex;flex-direction:column;align-items:center;padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px));overflow:auto';
+    var b = function (act, t, pri) { return '<button type="button" class="btn' + (pri ? ' primary' : '') + '" data-act="' + act + '" style="flex:1 1 45%">' + t + '</button>'; };
+    o.innerHTML = '<div style="width:100%;max-width:460px;background:#fdf9f1;border-radius:14px;padding:14px">' +
+      '<p style="margin:0 0 8px;font-size:14px">' + (copied ? '<b>اتنسخت صورة الفاتورة.</b> افتح شات العميل، دوس مطوّلًا على خانة الكتابة واختار «لصق» وابعت.' : 'الصورة جاهزة. المتصفح ماسمحش بنسخها تلقائي، استخدم «مشاركة» أو «حفظ».') + (c.phone ? '' : '<br><span class="bad">العميل مالوش موبايل مسجّل، فهتختار الشات بنفسك.</span>') + '</p>' +
+      '<img alt="فاتورة" src="' + URL.createObjectURL(c.blob) + '" style="width:100%;max-height:48vh;object-fit:contain;border-radius:10px;background:#fff">' +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' + b('wa-open', 'افتح شات العميل', copied) + b('wa-copy', 'انسخ الصورة تاني') + (canShare ? b('wa-share', 'مشاركة', !copied) : '') + b('wa-save', 'حفظ كصورة') + b('wa-text', 'ابعت نص بدلها') + b('wa-close', 'إغلاق') + '</div></div>';
+    document.body.appendChild(o);
+  }
+  async function invoiceWaImage(id) {
+    var iv = state.invoices[id]; if (!iv) return;
+    var blobP = waImageBlob(iv), copied = false;
+    blobP.catch(function () {});
+    toast('بجهّز صورة الفاتورة…');
+    try { if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobP })]); copied = true; } } catch (e) { copied = false; }
+    var blob; try { blob = await blobP; } catch (e) { toast('تعذّر تجهيز الصورة. حدّث الصفحة وجرّب تاني.'); return; }
+    state.waimg = { blob: blob, name: pdfName(iv).replace(/\.pdf$/, '.png'), phone: waPhone(iv), id: id };
+    var opened = false;
+    if (copied) { try { opened = !!window.open('https://wa.me/' + state.waimg.phone, '_blank'); } catch (e) {} }
+    showWaSheet(copied, opened);
+  }
   function waText(iv) {
     var L = ['*مخاوير الزين* · فاتورة ' + invNo(iv.no), 'التاريخ: ' + showDate(iv.date), ''];
     (iv.lines || []).forEach(function (l, k) {
@@ -2044,7 +2088,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<p class="hint" style="margin-top:-4px">' + (add ? 'بمجرد الحفظ: الصافي بيتسجل في الإيرادات، والقطع بتتخصم من المخزون، وتكلفتها بتتسجل في المصروفات تحت "تكلفة البضاعة المباعة".' : 'أي تعديل بيتحدّث تلقائي في الإيرادات والمخزون والمصروفات.') + '</p>' +
       '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">حفظ الفاتورة</button>' +
       '<button type="button" class="btn" data-act="close">إلغاء</button>' +
-      (add ? '' : (state.downloads ? '<button type="button" class="btn" data-act="inv-pdf" data-id="' + d.id + '">PDF</button>' : '') + '<button type="button" class="btn" data-act="inv-wa" data-id="' + d.id + '">واتساب</button>' + '<button type="button" class="btn danger" data-act="inv-cancel" data-id="' + d.id + '">إلغاء الفاتورة</button>') + '</div></form>';
+      (add ? '' : (state.downloads ? '<button type="button" class="btn" data-act="inv-pdf" data-id="' + d.id + '">PDF</button>' : '') + '<button type="button" class="btn" data-act="inv-waimg" data-id="' + d.id + '">واتساب</button>' + '<button type="button" class="btn danger" data-act="inv-cancel" data-id="' + d.id + '">إلغاء الفاتورة</button>') + '</div></form>';
   }
 
   function syncInv() {
@@ -2757,7 +2801,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v49 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v50 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3838,10 +3882,22 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'cat': function (b) { state.cat = b.dataset.v; render(); },
     'inv-wa': function (b) {
       var iv = state.invoices[b.dataset.id]; if (!iv) return;
-      var cu = iv.customerId && state.customers[iv.customerId], ph = String((cu && cu.phone) || '').replace(/[^0-9]/g, '');
-      if (ph.indexOf('00') === 0) ph = ph.slice(2); else if (ph.charAt(0) === '0') ph = '20' + ph.slice(1);
-      window.open('https://wa.me/' + ph + '?text=' + encodeURIComponent(waText(iv)), '_blank');
+      window.open('https://wa.me/' + waPhone(iv) + '?text=' + encodeURIComponent(waText(iv)), '_blank');
     },
+    'inv-waimg': function (b) { invoiceWaImage(b.dataset.id); },
+    'wa-open': function () { var c = state.waimg; if (c) window.open('https://wa.me/' + c.phone, '_blank'); },
+    'wa-copy': function () {
+      var c = state.waimg; if (!c) return;
+      try { navigator.clipboard.write([new ClipboardItem({ 'image/png': c.blob })]).then(function () { toast('اتنسخت الصورة. ألصقها في الشات.'); }, function () { toast('المتصفح مارضيش ينسخ الصورة. استخدم مشاركة أو حفظ.'); }); } catch (e) { toast('النسخ مش متاح هنا. استخدم مشاركة أو حفظ.'); }
+    },
+    'wa-share': function () {
+      var c = state.waimg; if (!c) return;
+      var f = new File([c.blob], c.name, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f] }).catch(function () {}); else toast('المشاركة مش متاحة هنا. استخدم حفظ.');
+    },
+    'wa-save': function () { var c = state.waimg; if (c) state.downloads.save({ filename: c.name, data: c.blob }).then(function () { toast('اتحفظت: ' + c.name); }, function () {}); },
+    'wa-text': function () { var c = state.waimg; if (c) ACTS['inv-wa']({ dataset: { id: c.id } }); },
+    'wa-close': function () { closeWaSheet(); },
     'gs-inv': function (b) { ACTS['open-inv'](b); },
     'gs-cust': function (b) { ACTS['edit-cust'](b); },
     'gs-item': function (b) { closeModal(); setTab('stock'); ACTS['open'](b); },
