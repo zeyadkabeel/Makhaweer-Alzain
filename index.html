@@ -1989,6 +1989,92 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ($('#v-shiplbl')) $('#v-shiplbl').textContent = m === 'self' ? 'مصاريف المواصلات (ج.م)' : 'مبلغ الشحن (ج.م)';
   }
   function shipNames() { var u = {}; arr(state.invoices).forEach(function (i) { if (i.shipco) u[i.shipco] = 1; }); return Object.keys(u).sort(); }
+  /* stock gallery report: color photos with per-size quantities */
+  function galleryData() {
+    var sm = stockMap(), onlyAvail = state.gmode !== 'all', out = [];
+    arr(state.items).filter(function (i) { return !i.archived && (!state.gitem || i.id === state.gitem); }).sort(byName).forEach(function (it) {
+      var vr = vars(it), cols = [];
+      vr.colors.forEach(function (c) {
+        var sizes = vr.sizes.map(function (z) { return { s: z, q: sm.v[vkey(it.id, c.name, z)] || 0 }; });
+        var tot = 0; sizes.forEach(function (x) { if (x.q > 0) tot += x.q; });
+        if (onlyAvail && !(tot > 0)) return;
+        cols.push({ c: c, sizes: sizes, tot: tot });
+      });
+      if (cols.length) out.push({ it: it, cols: cols });
+    });
+    return out;
+  }
+  function galleryCard(g, wide) {
+    var c = g.c, out = !(g.tot > 0), ph = c.photo ? '<img src="' + esc(c.photo) + '" style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block;background:#efe6d3" alt="">' : '<div style="width:100%;aspect-ratio:1/1;background:#efe6d3;display:flex;align-items:center;justify-content:center;color:#8a7a62;font-size:12px">من غير صورة</div>';
+    var chips = out ? '<div style="text-align:center;font-weight:700;color:#8a7a62;padding:6px 0">نفد</div>'
+      : '<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">' + g.sizes.filter(function (x) { return x.q > 0 || state.gmode === 'all'; }).map(function (x) {
+        var z = x.q > 0;
+        return '<span style="flex:none;border-radius:999px;padding:1px 8px;font-size:12px;line-height:1.6;' + (z ? 'background:#f3e9d2;color:#3f2f1a;font-weight:600' : 'background:#f4efe4;color:#a39a88;opacity:.75') + '"><bdi>' + esc(g.sizes.length > 1 || x.s !== DS ? x.s : 'الكمية') + '</bdi>: ' + (z ? '<bdi>' + fmt(x.q) + '</bdi>' : 'نفد') + '</span>';
+      }).join('') + '</div>';
+    return '<div style="background:#fff;border:1px solid #eadfc9;border-radius:12px;overflow:hidden;' + (out ? 'opacity:.5;' : '') + '">' + ph +
+      '<div style="padding:8px 10px 10px"><div style="font-weight:700;font-size:14px;color:#3f2f1a">' + esc(dn(c.name)) + '</div>' + chips +
+      (out ? '' : '<div style="margin-top:6px;font-size:12px;color:#8a7a62">الإجمالي: <b style="color:#3f2f1a"><bdi>' + fmt(g.tot) + '</bdi></b></div>') + '</div></div>';
+  }
+  function galleryItemHtml(blk, wide) {
+    var cols = wide ? 'repeat(4,1fr)' : 'repeat(auto-fill,minmax(150px,1fr))';
+    return '<div style="margin-top:16px"><div style="font-weight:700;font-size:17px;color:#3f2f1a;border-bottom:2px solid #d9c79b;padding-bottom:4px;margin-bottom:10px">' + esc(blk.it.name) + '</div>' +
+      '<div style="display:grid;grid-template-columns:' + cols + ';gap:10px">' + blk.cols.map(function (g) { return galleryCard(g, wide); }).join('') + '</div></div>';
+  }
+  function galleryHead(wide) {
+    return '<div style="background:linear-gradient(135deg,#d9c79b,#b8964f);text-align:center;padding:16px;border-radius:12px;color:#3f2f1a"><div style="font-size:24px;font-weight:700">مخاوير الزين</div><div style="font-size:13px;margin-top:2px">' + (state.gmode === 'all' ? 'كل المخزون' : 'المتاح للبيع') + ' · ' + showDate(today()) + '</div><div style="font-size:12px;margin-top:2px">كل مقاس: عدد القطع المتاحة منه</div></div>';
+  }
+  function galleryView() {
+    var data = galleryData(), its = arr(state.items).filter(function (i) { return !i.archived; }).sort(byName);
+    var h = '<section class="panel" aria-labelledby="h-gl"><div class="head"><h2 id="h-gl">مخزون بالصور</h2></div>' +
+      '<div class="chips" style="margin-top:10px" role="group" aria-label="العرض">' + [['avail', 'المتاح للبيع'], ['all', 'الكل']].map(function (c) { return '<button type="button" class="chip solid" data-act="gmode" data-v="' + c[0] + '" aria-pressed="' + ((state.gmode || 'avail') === c[0]) + '">' + c[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="field" style="margin-top:10px"><label for="g-item">الصنف</label><select id="g-item"><option value="">كل الأصناف</option>' + its.map(function (i) { return '<option value="' + i.id + '"' + (state.gitem === i.id ? ' selected' : '') + '>' + esc(i.name) + '</option>'; }).join('') + '</select></div>';
+    h += '<p class="meta" style="margin-top:8px">تحت كل لون: المقاس ثم عدد القطع المتاحة منه.</p>';
+    if (data.length) h += '<div class="btnrow" style="margin-top:10px"><button type="button" class="btn sm" data-act="g-img">صورة للمشاركة</button>' + (state.downloads ? '<button type="button" class="btn sm" data-act="g-pdf">PDF</button>' : '') + '</div>';
+    h += data.length ? data.map(function (b) { return galleryItemHtml(b, false); }).join('') : '<p class="empty">مفيش حاجة تتعرض بالاختيار ده.</p>';
+    return h + '</section>';
+  }
+  async function galleryRender(htmlStr, width) {
+    if (!window.html2canvas) throw new Error('lib');
+    var box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + width + 'px;background:#fdf9f1;z-index:-1;direction:rtl;padding:14px;box-sizing:border-box;font-family:\'IBM Plex Sans Arabic\',Tahoma,sans-serif;line-height:1.5';
+    box.innerHTML = htmlStr; document.body.appendChild(box);
+    try {
+      if (document.fonts && document.fonts.load) { try { await Promise.all([document.fonts.load('400 14px "IBM Plex Sans Arabic"'), document.fonts.load('700 14px "IBM Plex Sans Arabic"')]); } catch (e) {} }
+      await Promise.all(Array.prototype.map.call(box.querySelectorAll('img'), function (im) { return im.decode ? im.decode().catch(function () {}) : null; }));
+      var sc = Math.min(2, 14000 / Math.max(1, box.offsetHeight));
+      return await window.html2canvas(box, { scale: Math.max(0.6, sc), backgroundColor: '#fdf9f1', useCORS: true });
+    } finally { box.remove(); }
+  }
+  async function galleryImage() {
+    var data = galleryData(); if (!data.length) return; toast('بجهّز الصورة…');
+    try {
+      var canvas = await galleryRender(galleryHead(true) + data.map(function (b) { return galleryItemHtml(b, true); }).join(''), 760);
+      var blob = await new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error('blob')); }, 'image/png'); });
+      state.waimg = { blob: blob, name: 'مخزون بالصور - ' + today() + '.png', phone: '', id: null, kind: 'gallery' };
+      showWaSheet(false, false);
+    } catch (e) { toast('تعذّر تجهيز الصورة. حدّث الصفحة وجرّب تاني.'); }
+  }
+  async function galleryPdf() {
+    var data = galleryData(); if (!data.length || !state.downloads) return;
+    if (!(window.jspdf && window.jspdf.jsPDF) || !window.html2canvas) { toast('مكتبة الـPDF ماتحمّلتش. حدّث الصفحة وجرّب تاني.'); return; }
+    toast('بجهّز الـPDF…');
+    try {
+      var pages = [], cur = [], curH = 0, PAGE = 1000, probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;left:-10000px;top:0;width:732px;direction:rtl;font-family:\'IBM Plex Sans Arabic\',Tahoma,sans-serif';
+      document.body.appendChild(probe);
+      data.forEach(function (b) { probe.innerHTML = galleryItemHtml(b, true); var h = probe.offsetHeight; if (cur.length && curH + h > PAGE) { pages.push(cur); cur = []; curH = 0; } cur.push(b); curH += h; });
+      probe.remove(); if (cur.length) pages.push(cur);
+      var pdf = null, imgs = [];
+      for (var i = 0; i < pages.length; i++) {
+        var canvas = await galleryRender((i === 0 ? galleryHead(true) : '') + pages[i].map(function (b) { return galleryItemHtml(b, true); }).join(''), 760);
+        var jpg = canvas.toDataURL('image/jpeg', 0.92), ph = canvas.height * 210 / canvas.width;
+        if (!pdf) pdf = new window.jspdf.jsPDF({ unit: 'mm', format: [210, ph], orientation: 'portrait' }); else pdf.addPage([210, ph], 'portrait');
+        pdf.addImage(jpg, 'JPEG', 0, 0, 210, ph); imgs.push(jpg);
+      }
+      state.pdfctx = { blob: pdf.output('blob'), name: 'مخزون بالصور - ' + today() + '.pdf', imgs: imgs, title: 'مخزون بالصور' };
+      showPdfView();
+    } catch (e) { toast('تعذّر إنشاء الـPDF.'); }
+  }
   function waPhone(iv) {
     var cu = iv.customerId && state.customers[iv.customerId], ph = String((cu && cu.phone) || '').replace(/[^0-9]/g, '');
     if (ph.indexOf('00') === 0) ph = ph.slice(2); else if (ph.charAt(0) === '0') ph = '20' + ph.slice(1);
@@ -2016,9 +2102,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
     o.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(20,16,10,.72);display:flex;flex-direction:column;align-items:center;padding:max(12px,env(safe-area-inset-top,0px)) 12px max(12px,env(safe-area-inset-bottom,0px));overflow:auto';
     var b = function (act, t, pri) { return '<button type="button" class="btn' + (pri ? ' primary' : '') + '" data-act="' + act + '" style="flex:1 1 45%">' + t + '</button>'; };
     o.innerHTML = '<div style="width:100%;max-width:460px;background:#fdf9f1;border-radius:14px;padding:14px">' +
-      '<p style="margin:0 0 8px;font-size:14px">' + (copied ? '<b>اتنسخت صورة الفاتورة.</b> افتح شات العميل، دوس مطوّلًا على خانة الكتابة واختار «لصق» وابعت.' : 'الصورة جاهزة. المتصفح ماسمحش بنسخها تلقائي، استخدم «مشاركة» أو «حفظ».') + (c.phone ? '' : '<br><span class="bad">العميل مالوش موبايل مسجّل، فهتختار الشات بنفسك.</span>') + '</p>' +
+      '<p style="margin:0 0 8px;font-size:14px">' + (c.kind === 'gallery' ? 'الصورة جاهزة. اضغط «مشاركة» واختار واتساب أو ماسنجر، أو احفظها.' : copied ? '<b>اتنسخت صورة الفاتورة.</b> افتح شات العميل، دوس مطوّلًا على خانة الكتابة واختار «لصق» وابعت.' : 'الصورة جاهزة. المتصفح ماسمحش بنسخها تلقائي، استخدم «مشاركة» أو «حفظ».') + (c.phone || c.kind === 'gallery' ? '' : '<br><span class="bad">العميل مالوش موبايل مسجّل، فهتختار الشات بنفسك.</span>') + '</p>' +
       '<img alt="فاتورة" src="' + URL.createObjectURL(c.blob) + '" style="width:100%;max-height:48vh;object-fit:contain;border-radius:10px;background:#fff">' +
-      '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' + b('wa-open', 'افتح شات العميل', copied) + b('wa-copy', 'انسخ الصورة تاني') + (canShare ? b('wa-share', 'مشاركة', !copied) : '') + b('wa-save', 'حفظ كصورة') + b('wa-text', 'ابعت نص بدلها') + b('wa-close', 'إغلاق') + '</div></div>';
+      '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">' + (c.kind === 'gallery' ? '' : b('wa-open', 'افتح شات العميل', copied) + b('wa-copy', 'انسخ الصورة تاني')) + (canShare ? b('wa-share', 'مشاركة', !copied) : '') + b('wa-save', 'حفظ كصورة') + (c.kind === 'gallery' ? '' : b('wa-text', 'ابعت نص بدلها')) + b('wa-close', 'إغلاق') + '</div></div>';
     document.body.appendChild(o);
   }
   async function invoiceWaImage(id) {
@@ -2801,7 +2887,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v50 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v51 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3764,10 +3850,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return h + '</section>';
   }
   function viewReport() {
-    var T = [['stock', 'المخزون'], ['sales', 'المبيعات والأرباح'], ['cust', 'العملاء والمديونيات'], ['ship', 'الشحن والمرتجعات'], ['exp', 'المصروفات والخزنة'], ['fin', 'القوائم المالية']];
+    var T = [['stock', 'المخزون'], ['gallery', 'مخزون بالصور'], ['sales', 'المبيعات والأرباح'], ['cust', 'العملاء والمديونيات'], ['ship', 'الشحن والمرتجعات'], ['exp', 'المصروفات والخزنة'], ['fin', 'القوائم المالية']];
     var h = '<section class="panel"><div class="chips" role="group" aria-label="نوع التقرير">' + T.map(function (c) {
       return '<button type="button" class="chip solid" data-act="rtype" data-v="' + c[0] + '" aria-pressed="' + (state.rtype === c[0]) + '">' + c[1] + '</button>'; }).join('') + '</div></section>';
     if (state.rtype === 'ship') h += shipOrdPanel();
+    if (state.rtype === 'gallery') return h + galleryView();
     return h + (state.rtype === 'stock' || !T.some(function (c) { return c[0] === state.rtype; }) ? viewStockReport() : repScreen('rep:' + state.rtype));
   }
 
@@ -3928,6 +4015,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'export': exportCsv,
     'exp-xlsx': function (b) { runExport('xlsx', b.dataset.k); },
     'exp-pdf': function (b) { runExport('pdf', b.dataset.k); },
+    'gmode': function (b) { state.gmode = b.dataset.v; render(); },
+    'g-img': function () { galleryImage(); },
+    'g-pdf': function () { galleryPdf(); },
     'rtype': function (b) { state.rtype = b.dataset.v; render(); },
     'sh-today': function () { state.shfrom = state.shto = today(); render(); },
     'sh-clear': function () { state.shfrom = state.shto = ''; render(); },
@@ -4097,6 +4187,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var t = ev.target;
     if (t.name === 'kind' && state.modal === 'money') $('#kbox').innerHTML = kindFieldsHtml(t.value);
     else if (t.id === 'sh-co') { state.shco = t.value; render(); }
+    else if (t.id === 'g-item') { state.gitem = t.value; render(); }
     else if (t.id === 'sh-from') { state.shfrom = t.value; render(); }
     else if (t.id === 'sh-to') { state.shto = t.value; render(); }
     else if (t.id === 'd-cfile') handleColorFile(t);
