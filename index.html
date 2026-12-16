@@ -1330,6 +1330,30 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function invNo(n) { return '#' + pad4(n); }
   function custCode(c) { return 'C-' + pad4(c.cno || 0); }
   function custNameOf(iv) { var c = state.customers[iv.customerId]; return c ? c.name : (iv.cname || ''); }
+  function normPhone(p) {
+    var d = String(p || '').replace(/[^0-9]/g, '');
+    if (d.indexOf('00') === 0) d = d.slice(2);
+    if (d.indexOf('20') === 0 && d.length >= 12) d = '0' + d.slice(2);
+    return d.length >= 7 ? d : '';
+  }
+  function phoneOwner(phone, exceptId) {
+    var n = normPhone(phone); if (!n) return null;
+    return arr(state.customers).filter(function (c) { return c.id !== exceptId && normPhone(c.phone) === n; })[0] || null;
+  }
+  function phoneConflict(d) {
+    var o = phoneOwner(d.phone), c = findCust(d.cname);
+    if (!o || (c && c.id === o.id) || d.phoneSkip === normPhone(d.phone)) return null;
+    return o;
+  }
+  function phoneWarn() {
+    var d = state.invdraft, w = $('#v-phwarn'); if (!d || !w) return;
+    var o = phoneConflict({ phone: $('#v-phone').value, cname: $('#v-cname').value, phoneSkip: d.phoneSkip });
+    if (!o) { w.hidden = true; w.dataset.k = ''; return; }
+    w.hidden = false;
+    if (w.dataset.k === o.id && w.innerHTML) return; w.dataset.k = o.id;
+    w.innerHTML = '<b>الرقم ده متسجّل قبل كده</b> باسم <b>' + esc(o.name) + '</b> (كود <bdi dir="ltr">' + custCode(o) + '</bdi>). تحمّل بيانات العميل ده؟' +
+      '<div class="mact" style="margin-top:8px"><button type="button" class="btn sm primary" data-act="ph-load" data-id="' + o.id + '">أيوه، حمّل بياناته</button><button type="button" class="btn sm" data-act="ph-skip">لأ، ده عميل تاني</button></div>';
+  }
   function findCust(name) {
     var n = String(name || '').trim().toLowerCase();
     if (!n) return null;
@@ -1451,10 +1475,67 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return '<form id="mform" data-kind="ordship" novalidate><h2 id="mtitle">تسليم الأوردر ' + invNo(iv.no) + '</h2>' +
       '<div class="field"><label for="o-co">شركة الشحن</label><input id="o-co" list="o-colist" value="' + esc(iv.shipco || '') + '" autocomplete="off"><datalist id="o-colist">' + companyNames().map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>' +
       '<div class="field"><label for="o-wb">رقم البوليصة (اختياري)</label><input id="o-wb" inputmode="text" value="' + esc(iv.waybill || '') + '" autocomplete="off"></div>' +
+      '<div style="margin:-6px 0 12px"><button type="button" class="btn sm" data-act="wb-scan">📷 صوّر باركود البوليصة</button></div>' +
       '<div class="field"><label for="o-fee">مبلغ الشحن (ج.م)</label><input id="o-fee" inputmode="decimal" placeholder="0" value="' + (iv.ship ? esc(String(iv.ship)) : '') + '" autocomplete="off"></div>' +
       '<p class="meta">لو هتوصّله بنفسك اكتب «' + SELF + '» وحط مصاريف المواصلات في مبلغ الشحن.</p>' +
       (function () { var cf = shipCfg(iv.shipco); return '<div class="field"><label for="o-pay">مصروف الشحن</label><select id="o-pay"><option value="0"' + (cf ? '' : ' selected') + '>بيتخصم من تحصيل الشركة (على الحساب)</option><option value="1"' + (cf ? ' selected' : '') + '>بدفعه مقدم دلوقتي (بيتسجّل مصروف فورًا)</option></select></div><div id="o-pmbox"' + (cf ? '' : ' hidden') + '>' + methodSel('o-pm', cf ? cf.method : 'cash', 'اتدفع من') + '</div><p class="meta">اختيارك هنا بيتحفظ كإعداد ثابت للشركة. مبلغ الشحن مش بيتحسب على العميل.</p>'; })() +
       '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">تأكيد التسليم</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  /* ---- waybill barcode scan (BarcodeDetector, or ZXing loaded on demand) ---- */
+  var WB = { stream: null, timer: 0, det: null, zx: null, busy: false };
+  function wbDetector() {
+    if (WB.det) return Promise.resolve(WB.det);
+    if (window.BarcodeDetector) { WB.det = { kind: 'native', d: new window.BarcodeDetector() }; return Promise.resolve(WB.det); }
+    return new Promise(function (ok, no) {
+      function ready() { try { WB.det = { kind: 'zx', r: new window.ZXing.MultiFormatReader() }; ok(WB.det); } catch (e) { no(e); } }
+      if (window.ZXing) return ready();
+      var sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js';
+      sc.onload = ready; sc.onerror = function () { no(new Error('zx')); }; document.head.appendChild(sc);
+    });
+  }
+  function wbDecode(src, w, h) {
+    return wbDetector().then(function (D) {
+      if (D.kind === 'native') return D.d.detect(src).then(function (r) { return r && r[0] ? String(r[0].rawValue || '') : ''; });
+      var cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(src, 0, 0, w, h);
+      try { var bm = new window.ZXing.BinaryBitmap(new window.ZXing.HybridBinarizer(new window.ZXing.HTMLCanvasElementLuminanceSource(cv))); return String(D.r.decode(bm).getText() || ''); }
+      catch (e) { return ''; }
+    });
+  }
+  function wbDone(code) {
+    wbClose(); var i = $('#o-wb'); if (i) i.value = code; toast('اتقرا رقم البوليصة: ' + code);
+  }
+  function wbClose() {
+    clearInterval(WB.timer); WB.timer = 0;
+    if (WB.stream) { WB.stream.getTracks().forEach(function (t) { t.stop(); }); WB.stream = null; }
+    var o = $('#wbov'); if (o) o.remove();
+  }
+  async function wbOpen() {
+    wbClose();
+    var o = document.createElement('div'); o.id = 'wbov';
+    o.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column;color:#fff';
+    o.innerHTML = '<video id="wbv" playsinline muted autoplay style="flex:1;min-height:0;width:100%;object-fit:cover"></video>' +
+      '<p id="wbmsg" style="margin:0;padding:12px 16px;text-align:center">وجّه الكاميرا على الباركود اللي على البوليصة</p>' +
+      '<div style="display:flex;gap:8px;padding:0 16px 16px;justify-content:center;flex-wrap:wrap"><label class="btn" style="cursor:pointer">اختار صورة<input id="wb-file" type="file" accept="image/*" capture="environment" hidden></label><button type="button" class="btn" data-act="wb-close">إلغاء</button></div>';
+    document.body.appendChild(o);
+    try {
+      WB.stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      var v = $('#wbv'); v.srcObject = WB.stream; try { await v.play(); } catch (e) {}
+      WB.timer = setInterval(function () {
+        if (WB.busy || !v.videoWidth) return; WB.busy = true;
+        wbDecode(v, v.videoWidth, v.videoHeight).then(function (c) { WB.busy = false; if (c) wbDone(c); }).catch(function () { WB.busy = false; $('#wbmsg') && ($('#wbmsg').textContent = 'القارئ مش متاح. اختار صورة أو اكتب الرقم.'); clearInterval(WB.timer); });
+      }, 350);
+    } catch (e) { var m = $('#wbmsg'); if (m) m.textContent = 'مقدرتش أفتح الكاميرا (اسمح بالإذن من المتصفح). تقدر تختار صورة أو تكتب الرقم.'; }
+  }
+  function wbFromFile(inp) {
+    var f = inp.files && inp.files[0]; if (!f) return;
+    var m = $('#wbmsg'); if (m) m.textContent = 'بقرا الصورة…';
+    var img = new Image(), u = URL.createObjectURL(f);
+    img.onload = function () {
+      wbDecode(img, img.naturalWidth, img.naturalHeight).then(function (c) { URL.revokeObjectURL(u); if (c) wbDone(c); else if ($('#wbmsg')) $('#wbmsg').textContent = 'ملقيتش باركود في الصورة. جرّب صورة أقرب وأوضح، أو اكتب الرقم.'; })
+        .catch(function () { if ($('#wbmsg')) $('#wbmsg').textContent = 'القارئ مش متاح. اكتب الرقم يدويًا.'; });
+    };
+    img.onerror = function () { if ($('#wbmsg')) $('#wbmsg').textContent = 'الصورة مش مفهومة.'; };
+    img.src = u; inp.value = '';
   }
   function cocfgHtml(co) {
     state.cocfgco = co; var cf = shipCfg(co);
@@ -2202,7 +2283,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<div class="field"><span class="flabel">رقم الفاتورة</span><b class="ltot" style="min-height:44px;display:flex;align-items:center"><bdi>' + invNo(d.no) + '</bdi></b></div></div>' +
       '<div class="row2"><div class="field"><label for="v-cname">اسم العميل (اختياري)</label><input id="v-cname" list="v-clist" value="' + esc(d.cname) + '" autocomplete="off"><datalist id="v-clist">' + clist + '</datalist></div>' +
       '<div class="field"><label for="v-phone">الموبايل (اختياري)</label><input id="v-phone" inputmode="tel" value="' + esc(d.phone) + '" autocomplete="off"></div></div>' +
-      '<p class="meta" id="v-cinfo" style="margin-top:-6px"></p>' +
+      '<p class="meta" id="v-cinfo" style="margin-top:-6px"></p><div class="notice" id="v-phwarn" style="display:block;margin:0 0 8px" hidden></div>' +
       '<div class="field"><span class="flabel">الأصناف</span><div id="v-lines" style="display:grid;gap:12px">' + d.lines.map(function (l, k) { return retTag(d, k) + lineHtml(d, k, items); }).join('') + '</div>' +
       '<div><button type="button" class="btn sm" data-act="add-line">+ إضافة صنف</button></div></div>' +
       '<div class="row2"><div class="field"><label for="v-disc">خصم (ج.م)</label><input id="v-disc" inputmode="decimal" placeholder="0" value="' + esc(d.discount) + '" autocomplete="off"></div>' +
@@ -2326,6 +2407,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     syncInv();
     var d = state.invdraft, id = d.id, old = id ? state.invoices[id] : null;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date || '')) return err('اختار التاريخ.', 'v-date');
+    var pc = phoneConflict(d);
+    if (pc) { phoneWarn(); return err('الرقم ده متسجّل باسم ' + pc.name + '. اختار «حمّل بياناته» أو «ده عميل تاني».', 'v-phone'); }
     var disc = optNum(d.discount);
     if (isNaN(disc) || disc < 0) return err('الخصم لازم يكون رقم.', 'v-disc');
     var lines = [], need = {}, gross = 0;
@@ -2430,6 +2513,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (!name) return err('اكتب اسم العميل.', 'c-name');
     var other = findCust(name);
     if (other && other.id !== id) return err('فيه عميل تاني بنفس الاسم.', 'c-name');
+    var po = phoneOwner(phone, id);
+    if (po && state.custPhOk !== normPhone(phone)) { state.custPhOk = normPhone(phone); return err('الرقم ده متسجّل قبل كده باسم ' + po.name + '. لو متأكد اضغط حفظ تاني.', 'c-phone'); }
     state.saving = true; $('#f-save').disabled = true;
     try { await put('customers', id, Object.assign(clean(c), { name: name, phone: phone })); closeModal(); render(); }
     catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
@@ -2940,7 +3025,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v52 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v53 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3772,7 +3857,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       sub: (byVar ? 'حسب اللون والمقاس' : 'حسب الموديل') + ' · وارد وصادر: ' + PERIODS[state.period], sections: [{ cols: cols, rows: out, totals: tot }] });
   }
   function shipOrdDs() {
-    var co = state.shco, fr = state.shfrom, to = state.shto, all = !co, rows = [], T = { t: 0, d: 0, c: 0, s: 0 };
+    var co = state.shco, fr = state.shfrom, to = state.shto, all = !co, rows = [], T = { t: 0, d: 0, c: 0, s: 0, u: 0 };
     var list = arr(state.invoices).filter(function (iv) {
       if (!isOrder(iv) || !iv.shippedDate) return false;
       if (co && String(iv.shipco || '').trim() !== co) return false;
@@ -3782,17 +3867,17 @@ form { display: flex; flex-direction: column; gap: 14px; }
       var dep = 0; arr(state.payments).forEach(function (p) { if (p.invoiceId === iv.id && p.id !== iv.id + '_cod' && !p.refund) dep += Number(p.amount) || 0; });
       var fd = state.money[iv.id + '_ship'], sh = fd ? Number(fd.amount) || 0 : Number(iv.ship) || 0;
       var cod = r2(Math.max(0, (iv.total || 0) - retValue(iv) - Math.min(dep, iv.total || 0)));
-      T.c += cod; T.s += sh;
+      T.c += cod; T.s += sh; if (fd && fd.upfront && !fd.credit) T.u += sh;
       rows.push([invNo(iv.no), showDate(iv.shippedDate), custNameOf(iv) || 'عميل نقدي', iv.waybill || ''].concat(all ? [iv.shipco || ''] : [], [STAGE_NAMES[ostOf(iv)] || '', cod, r2(sh)]));
     });
     var cols = [{ h: 'الفاتورة', w: 9 }, { h: 'تاريخ الشحن', w: 13 }, { h: 'العميل', w: 20 }, { h: 'البوليصة', w: 14 }].concat(all ? [{ h: 'الشركة', w: 13 }] : [],
       [{ h: 'الحالة', w: 12 }, { h: 'المطلوب تحصيله', w: 15, n: 1 }, { h: 'مصروف الشحن', w: 14, n: 1 }]);
     var tot = ['', '', 'الإجمالي', ''].concat(all ? [''] : [], ['', r2(T.c), r2(T.s)]);
-    var net = r2(T.c - T.s);
+    var net = r2(T.c - (T.s - T.u));
     var nl = net > 0.004 ? 'المطلوب من شركة الشحن' : net < -0.004 ? 'المطلوب دفعه لشركة الشحن' : 'الحساب متسوّي';
     var per = fr || to ? (fr && to && fr === to ? 'يوم ' + showDate(fr) : (fr ? 'من ' + showDate(fr) : '') + (to ? ' إلى ' + showDate(to) : '')) : 'كل التواريخ';
     return mkDs({ title: 'أوردرات الشحن' + (co ? ' · ' + co : ''), file: 'أوردرات شحن - ' + (co || 'كل الشركات') + ' - ' + (fr || to || 'كل التواريخ') + (fr && to && fr !== to ? ' إلى ' + to : ''), sheet: 'أوردرات الشحن',
-      sub: (co || 'كل الشركات') + ' · تاريخ الشحن: ' + per + ' · ' + list.length + ' أوردر', sections: [{ cols: cols, rows: rows, totals: tot }, { title: 'التسوية', cols: [{ h: 'البند', w: 30 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: [['إجمالي المطلوب تحصيله', r2(T.c)], ['إجمالي مصروف الشحن', r2(T.s)], [nl + ' (المطلوب تحصيله − مصروف الشحن)', Math.abs(net)]] }], n: list.length });
+      sub: (co || 'كل الشركات') + ' · تاريخ الشحن: ' + per + ' · ' + list.length + ' أوردر', sections: [{ cols: cols, rows: rows, totals: tot }, { title: 'التسوية', cols: [{ h: 'البند', w: 30 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: [['إجمالي المطلوب تحصيله', r2(T.c)], ['إجمالي مصروف الشحن', r2(T.s)]].concat(T.u > 0.004 ? [['منه مدفوع مقدم (مش بيتخصم من التحصيل)', r2(T.u)]] : [], [[nl + (T.u > 0.004 ? ' (المطلوب تحصيله − المصروف المستحق)' : ' (المطلوب تحصيله − مصروف الشحن)'), Math.abs(net)]]) }], n: list.length });
   }
   function shipOrdPanel() {
     var ds = shipOrdDs(), names = {}; arr(state.invoices).forEach(function (iv) { var n = String(iv.shipco || '').trim(); if (n && iv.shippedDate) names[n] = 1; });
@@ -4158,6 +4243,13 @@ form { display: flex; flex-direction: column; gap: 14px; }
     },
     'ord-return': function (b) { var iv = state.invoices[b.dataset.id]; if (iv) openModal(ordReturnHtml(iv), 'ordret'); updateRetHint(); },
     'ord-rcv': function (b) { var iv = state.invoices[b.dataset.id]; if (iv && iv.ret && !iv.ret.rcv) openModal(ordRcvHtml(iv), 'ordrcv'); },
+    'ph-load': function (b) {
+      var c = state.customers[b.dataset.id]; if (!c || !state.invdraft) return;
+      $('#v-cname').value = c.name; $('#v-phone').value = c.phone || $('#v-phone').value; syncInv(); updateCinfo(); phoneWarn();
+    },
+    'ph-skip': function () { if (!state.invdraft) return; state.invdraft.phoneSkip = normPhone($('#v-phone').value); phoneWarn(); },
+    'wb-scan': function () { wbOpen(); },
+    'wb-close': function () { wbClose(); },
     'ord-cocfg': function (b) { openModal(cocfgHtml(b.dataset.co), 'cocfg'); },
     'ord-settle': function (b) { openModal(settleHtml(b.dataset.co), 'ordsettle'); },
     'edit-cust': function (b) { var c = state.customers[b.dataset.id]; if (c) openModal(custModalHtml(c), 'cust'); },
@@ -4257,6 +4349,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     else if (t.id === 'f-color' || t.id === 'f-size') updateAvail();
     else if (state.modal === 'xchg') { xchgUpdate(t); }
     else if (t.id === 'v-dm') { updateDm(); }
+    else if (t.id === 'v-phone' && state.modal === 'invoice') { phoneWarn(); }
+    else if (t.id === 'wb-file') { wbFromFile(t); }
     else if (t.id === 'c-up') { $('#c-pmbox').hidden = t.value !== '1'; }
     else if (t.id === 'o-pay') { $('#o-pmbox').hidden = t.value !== '1'; }
     else if (t.id === 'o-co') { var cf0 = shipCfg(t.value); $('#o-pay').value = cf0 ? '1' : '0'; $('#o-pmbox').hidden = !cf0; if (cf0) $('#o-pm').value = cf0.method || 'cash'; }
