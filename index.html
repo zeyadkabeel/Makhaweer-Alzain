@@ -529,6 +529,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
   /* ---------- storage: db when available, localStorage otherwise ---------- */
   var COLS = ['items', 'moves', 'money', 'invoices', 'customers', 'payments', 'suppliers', 'spay', 'tmoves', 'cphotos', 'audit'];
+  var BCOLS = COLS.concat(['settings']);
   function persistLocal() {
     try { localStorage.setItem(KEY, JSON.stringify(state.raw)); }
     catch (e) { state.localOk = false; }
@@ -1120,7 +1121,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (!empty) {
       var tb = treasury(), sdz = supDues();
       h += '<section class="panel" aria-labelledby="h-tz"><h2 id="h-tz">الخزنة والموردين</h2><dl class="lines">' +
-        '<div class="line total"><dt>رصيد الخزنة الإجمالي</dt><dd>' + money(r2(tb.cash + tb.voda + tb.insta)) + '</dd></div>' +
+        '<div class="line total"><dt>رصيد الخزنة الإجمالي</dt><dd>' + money(trTotal(tb)) + '</dd></div>' +
         METHODS.map(function (m) { return '<div class="line sm"><dt>' + m[1] + '</dt><dd>' + money(tb[m[0]]) + '</dd></div>'; }).join('') +
         '<div class="line sm"><dt>المستحق للموردين</dt><dd class="' + (sdz.total > 0 ? 'bad' : 'good') + '">' + money(sdz.total) + '</dd></div></dl></section>';
     }
@@ -2735,6 +2736,19 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
   /* ---------- payment methods, suppliers, treasury ---------- */
   var METHODS = [['cash', 'خزنة (كاش)'], ['voda', 'فودافون كاش'], ['insta', 'انستا باي']];
+  var BASEM = [['cash', 'خزنة (كاش)'], ['voda', 'فودافون كاش'], ['insta', 'انستا باي']];
+  function rebuildMethods() {
+    var ren = {}, extra = [];
+    arr(state.settings || {}).forEach(function (x) {
+      if (x.kind === 'trname' && x.key && x.name) ren[x.key] = x.name;
+      else if (x.kind === 'treasury' && x.name && x.id) extra.push(x);
+    });
+    extra.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
+    METHODS.length = 0;
+    BASEM.forEach(function (b) { METHODS.push([b[0], ren[b[0]] || b[1]]); });
+    extra.forEach(function (x) { METHODS.push([x.id, x.name]); });
+  }
+  function trTotal(b) { var t = 0; METHODS.forEach(function (m) { t += b[m[0]] || 0; }); return r2(t); }
   function mname(m) { if (m === 'credit') return 'من رصيد العميل'; if (m === 'ship') return 'عند شركة الشحن'; for (var i = 0; i < METHODS.length; i++) if (METHODS[i][0] === (m || 'cash')) return METHODS[i][1]; return METHODS[0][1]; }
   function methodSel(id, val, label, extra) {
     return '<div class="field"><label for="' + id + '">' + label + '</label><select id="' + id + '">' +
@@ -2954,20 +2968,21 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return L;
   }
   function treasury() {
-    var b = { cash: 0, voda: 0, insta: 0 };
+    rebuildMethods();
+    var b = {}; METHODS.forEach(function (m) { b[m[0]] = 0; });
     ledger().forEach(function (e) { b[e.m in b ? e.m : 'cash'] += e.amt; });
     METHODS.forEach(function (m) { b[m[0]] = r2(b[m[0]]); });
     return b;
   }
   function viewTreasury() {
-    var b = treasury(), tot = r2(b.cash + b.voda + b.insta), f = state.tfilter;
+    var b = treasury(), tot = trTotal(b), f = state.tfilter;
     var LA = tmList(), L = LA.slice(0, 40);
     var h = '<section class="panel" aria-labelledby="h-tr"><div class="head"><h2 id="h-tr">الخزنة</h2></div>' +
-      '<div class="summary3">' + METHODS.map(function (m) {
+      '<div class="summary3" style="grid-template-columns:repeat(auto-fit,minmax(105px,1fr))">' + METHODS.map(function (m) {
         return '<div><div class="k">' + m[1] + '</div><div class="v ' + (b[m[0]] < 0 ? 'bad' : '') + '"><bdi>' + fmt(b[m[0]]) + '</bdi></div></div>';
       }).join('') + '</div>' +
       '<dl class="lines" style="margin-top:12px"><div class="line total"><dt>إجمالي الرصيد (ج.م)</dt><dd class="' + (tot < 0 ? 'bad' : '') + '">' + money(tot) + '</dd></div></dl>' +
-      '<div class="btnrow" style="margin-top:12px"><button type="button" class="btn primary" data-act="new-tm" data-t="in">+ إضافة رصيد</button>' +
+      '<div class="btnrow" style="margin-top:12px"><button type="button" class="btn primary" data-act="new-tm" data-t="in">+ إضافة رصيد</button><button type="button" class="btn" data-act="tr-manage">إدارة الخزن</button>' +
       '<button type="button" class="btn" data-act="new-tm" data-t="out">سحب</button><button type="button" class="btn" data-act="new-tm" data-t="xfer">تحويل بين الحسابات</button></div>' +
       '<p class="hint">الأرصدة بتتحسب تلقائي: التحصيلات والإيرادات بتزوّد، والمصروفات المدفوعة وسداد الموردين بيخصموا. المصروف الآجل مابيخصمش غير لما تسدّده. اضبط الرصيد الحالي بـ"إضافة رصيد".</p></section>' +
       '<section class="panel" aria-labelledby="h-trl"><h2 id="h-trl">حركة الخزنة</h2><div class="chips"><button type="button" class="chip solid" data-act="t-filter" data-v="all" aria-pressed="' + (f === 'all') + '">الكل</button>' +
@@ -2981,6 +2996,35 @@ form { display: flex; flex-direction: column; gap: 14px; }
       return '<li class="mrow"><div><b>' + esc(e.label) + '</b></div><div class="amt ' + (e.amt >= 0 ? 'good' : 'bad') + '">' + (e.amt >= 0 ? '+' : '−') + money(Math.abs(e.amt)) + '</div>' +
         '<div class="meta">' + mname(e.m) + ' · <bdi>' + showDate(e.date) + '</bdi></div>' + (e.del ? '<div class="rowact">' + delCtl(e.del) + '</div>' : '') + '</li>';
     }).join('') + '</ul></section>';
+  }
+  function trMgrHtml() {
+    return '<form id="mform" data-kind="trmgr" novalidate><h2 id="mtitle">إدارة الخزن</h2>' +
+      '<p class="meta">غيّر اسم أي خزنة، أو ضيف خزنة جديدة. الاسم الجديد بيظهر على الحركات القديمة كمان.</p>' +
+      METHODS.map(function (m) { return '<div class="field"><label for="trn-' + esc(m[0]) + '">اسم الخزنة</label><input id="trn-' + esc(m[0]) + '" class="trn" data-k="' + esc(m[0]) + '" value="' + esc(m[1]) + '" autocomplete="off"></div>'; }).join('') +
+      '<div class="field"><label for="trn-new">خزنة جديدة (اختياري)</label><input id="trn-new" placeholder="مثلًا: حساب البنك" autocomplete="off"></div>' +
+      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">حفظ</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  async function saveTrMgr() {
+    var ins = Array.prototype.slice.call(document.querySelectorAll('#sheet .trn')), nw = $('#trn-new').value.trim(), seen = {}, ch = [];
+    for (var i = 0; i < ins.length; i++) {
+      var v = ins[i].value.trim(); if (!v) return err('اسم الخزنة مينفعش يبقى فاضي.', ins[i].id);
+      if (seen[v.toLowerCase()]) return err('الاسم «' + v + '» متكرر.', ins[i].id);
+      seen[v.toLowerCase()] = 1;
+      var cur = METHODS.filter(function (m) { return m[0] === ins[i].dataset.k; })[0];
+      if (cur && cur[1] !== v) ch.push([ins[i].dataset.k, v]);
+    }
+    if (nw && seen[nw.toLowerCase()]) return err('الاسم «' + nw + '» موجود بالفعل.', 'trn-new');
+    if (!ch.length && !nw) { closeModal(); return; }
+    state.saving = true; $('#f-save').disabled = true;
+    try {
+      for (var j = 0; j < ch.length; j++) {
+        var k = ch[j][0], base = BASEM.some(function (b) { return b[0] === k; });
+        if (base) await put('settings', 'trn_' + k, { kind: 'trname', key: k, name: ch[j][1], ts: Date.now() });
+        else { var old = state.raw.settings && state.raw.settings[k] || {}; await put('settings', k, { kind: 'treasury', name: ch[j][1], ts: old.ts || Date.now() }); }
+      }
+      if (nw) await put('settings', 'tr_' + uid(), { kind: 'treasury', name: nw, ts: Date.now() });
+      closeModal(); render(); toast('اتحفظت الخزن.');
+    } catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
   }
   function tmModalHtml(t) {
     var T = { in: 'إضافة رصيد', out: 'سحب', xfer: 'تحويل بين الحسابات' };
@@ -3073,6 +3117,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
 
   function render() {
+    rebuildMethods();
     var act = document.activeElement && document.activeElement.id;
     var caret = null;
     if (act === 'q' || act === 'cq' || act === 'oq') caret = $('#' + act).value.length;
@@ -3085,7 +3130,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v57 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v58 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -4040,7 +4085,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (F.xV) inc.push(['فروق الاستبدال مع الموردين', F.xV]);
     inc.push(['صافي الربح', net]);
     /* balance sheet (to date) */
-    var tr = treasury(), cash = r2(tr.cash + tr.voda + tr.insta), ar = dues().total, sh = 0;
+    var tr = treasury(), cash = trTotal(tr), ar = dues().total, sh = 0;
     shipAccts().forEach(function (a) { sh += a.net; }); sh = r2(sh);
     var inv = 0, adj = 0, cin = 0, cout = 0;
     arr(state.moves).forEach(function (m) { var v = (Number(m.qty) || 0) * (Number(m.cost) || 0); inv += v; if (m.type === 'adj') adj += v; });
@@ -4335,6 +4380,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'sup-open': function (b) { state.supdetail = b.dataset.id; render(); },
     'sup-back': function () { state.supdetail = ''; render(); },
     'edit-sup': function (b) { var x = state.suppliers[b.dataset.id]; if (x) openModal(supModalHtml(x), 'sup'); },
+    'tr-manage': function () { openModal(trMgrHtml(), 'trmgr'); },
     'new-tm': function (b) { openModal(tmModalHtml(b.dataset.t), 'tm'); },
     't-filter': function (b) { state.tfilter = b.dataset.v; render(); },
     'inv-cancel': function (b) { var iv = state.invoices[b.dataset.id]; if (iv && iv.ret) { toast('الفاتورة دي عليها مرتجع، مينفعش تتلغي.'); return; } if (iv && isOrder(iv) && ostOf(iv) === 'delivered') { toast('الأوردر اتسلّم. اعمل «تراجع عن التسليم» الأول لو عاوز تلغي الفاتورة.'); return; } if (iv && iv.status !== 'cancelled') openModal(cancelModalHtml(iv), 'cancel'); },
@@ -4454,7 +4500,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ({ invoice: 'حفظ الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k] && offBlock({ invoice: 'الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k])) return;
     if (k === 'move' && ev.target.dataset.type !== 'in' && offBlock('حركات المخزون غير الوارد (صادر وجرد وهدايا)')) return;
     if (k === 'xchg') { if (!offBlock('الاستبدال مع المورد')) saveXchg(ev.target); return; }
-    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else saveMoney(ev.target);
+    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else saveMoney(ev.target);
   });
   document.addEventListener('input', function (ev) {
     var t = ev.target;
@@ -4587,7 +4633,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     idbGet(today()).then(function (ex) {
       if (ex) return;
       var out = { app: 'daftar-mahal', at: new Date().toISOString(), data: {} };
-      return Promise.all(COLS.map(function (c) { return SA.fs.collection(c).get().then(function (snap) { var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); }); out.data[c] = m; }); }))
+      return Promise.all(BCOLS.map(function (c) { return SA.fs.collection(c).get().then(function (snap) { var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); }); out.data[c] = m; }); }))
         .then(function () { return idbPut({ day: today(), json: JSON.stringify(out) }); })
         .then(function () { return idbAll(); })
         .then(function (all) { all.map(function (r) { return r.day; }).sort().reverse().slice(7).forEach(function (d) { idbDel(d); }); });
@@ -4615,7 +4661,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function saBackup() {
     if (SA.busy) return; SA.busy = true; toast('بجهّز النسخة الاحتياطية…');
     var out = { app: 'daftar-mahal', at: new Date().toISOString(), data: {} };
-    Promise.all(COLS.map(function (c) {
+    Promise.all(BCOLS.map(function (c) {
       return SA.fs.collection(c).get().then(function (snap) {
         var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); }); out.data[c] = m;
       });
@@ -4629,12 +4675,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (!file || SA.busy) return;
     file.text().then(function (txt) {
       var j = JSON.parse(txt), d = (j && j.data) || j, total = 0;
-      COLS.forEach(function (c) { total += Object.keys((d && d[c]) || {}).length; });
+      BCOLS.forEach(function (c) { total += Object.keys((d && d[c]) || {}).length; });
       if (!total) { toast('الملف مفيهوش بيانات.'); return; }
       if (!window.confirm('هتستورد ' + total + ' سجل. أي سجل بنفس الرقم هيتبدّل. تكمل؟')) return;
       SA.busy = true; toast('بستورد البيانات… استنى');
       var chain = Promise.resolve(), done = 0;
-      COLS.forEach(function (c) {
+      BCOLS.forEach(function (c) {
         var m = (d && d[c]) || {}, ids = Object.keys(m);
         for (var s = 0; s < ids.length;) {
           (function (from) {
