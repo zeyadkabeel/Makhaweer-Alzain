@@ -453,7 +453,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
   /* ---------- item variants and stock ---------- */
   function vars(it) {
-    var colors = it.colors && it.colors.length ? it.colors : [{ name: DC, hex: DHEX }];
+    var act = (it.colors || []).filter(function (c) { return !c.archived; });
+    var colors = act.length ? act : [{ name: DC, hex: DHEX }];
     var sizes = it.sizes && it.sizes.length ? it.sizes : [DS];
     return { colors: colors, sizes: sizes };
   }
@@ -513,6 +514,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
   function fail(e) {
     var c = e && e.code, t = 'حصلت مشكلة وماتحفظش. جرّب تاني.';
+    if (e && e.lock) { toast(e.message); return; }
     if (c === 'invalid_argument') t = 'مش مسموح لك تعدّل في البيانات دي.';
     else if (c === 'quota_exceeded') t = 'المساحة المخصصة للبيانات امتلأت.';
     else if (c === 'resource_exhausted') t = 'العمليات كتير في نفس الوقت، استنى ثانية وجرّب تاني.';
@@ -607,7 +609,24 @@ form { display: flex; flex-direction: column; gap: 14px; }
     toast('إنت أوفلاين. ' + what + ' مقفولة لحد ما النت يرجع، عشان المخزون والترقيم ما يتلخبطوش.');
     return true;
   }
+  function lockDate() { var m = ''; arr(state.settings || {}).forEach(function (x) { if (x.kind === 'yearclose' && x.date && x.date > m) m = x.date; }); return m; }
+  function lockMsg(L) { return 'السنة المالية اتقفلت لحد ' + showDate(L) + '. مينفعش تضيف أو تعدّل أو تلغي أي عملية بتاريخ ' + showDate(L) + ' أو قبله. لو بتسجّل عملية جديدة اكتب تاريخها بعد التاريخ ده.'; }
+  var LOCKCOLS = ['moves', 'money', 'spay', 'tmoves', 'payments'], INVPROT = ['lines', 'total', 'discount', 'gross', 'cogs', 'date', 'status', 'customerId', 'pm'];
+  function lockBlock(col, id, nd) {
+    var L = lockDate(); if (!L) return '';
+    var od = state.raw[col] && state.raw[col][id];
+    if (LOCKCOLS.indexOf(col) !== -1) return ((od && od.date && od.date <= L) || (nd && nd.date && nd.date <= L)) ? lockMsg(L) : '';
+    if (col === 'invoices') {
+      if (!od) return nd && nd.date && nd.date <= L ? lockMsg(L) : '';
+      if (!(od.date <= L || (nd && nd.date <= L))) return '';
+      if (!nd) return lockMsg(L);
+      return INVPROT.some(function (k) { return JSON.stringify(od[k] == null ? null : od[k]) !== JSON.stringify(nd[k] == null ? null : nd[k]); }) ? lockMsg(L) : '';
+    }
+    return '';
+  }
+  function lockErr(m) { var e = new Error(m); e.lock = true; return e; }
   function put(col, id, data) {
+    var lb = lockBlock(col, id, data); if (lb) return Promise.reject(lockErr(lb));
     try { if (SA && SA.user && SA.user.email) data = Object.assign({}, data, { by: String(SA.user.email).split('@')[0] }); } catch (e) {}
     if (state.mode === 'db' && col === 'items') return putItem(id, data);
     if (state.mode === 'db') return ack(state.db.collection(col).doc(id).set(data));
@@ -617,7 +636,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     persistLocal();
     return Promise.resolve();
   }
-  function del(col, id) {
+  function del(col, id, force) {
+    if (!force) { var lb = lockBlock(col, id, null); if (lb) return Promise.reject(lockErr(lb)); }
     if (state.mode === 'db') return ack(state.db.collection(col).doc(id).delete());
     if (state.raw[col]) delete state.raw[col][id];
     refilter(col);
@@ -732,6 +752,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return out;
   }
   function checkChange(removes, adds) {
+    var lm = ''; removes.forEach(function (r) { lm = lm || lockBlock(r[0], r[1], null); }); adds.forEach(function (a) { lm = lm || lockBlock(a[0], a[1].id, a[1]); });
+    if (lm) return { blocked: lm, effects: [] };
     var b = snap(), a = simulate(removes, adds, snap);
     var bad = a.P.filter(function (e) { return e.sev === 'err' && !b.keys[e.key]; });
     return { blocked: bad.length ? 'مينفعش تكمل لأنها هتبوّظ الحسابات:\n• ' + bad.map(function (e) { return e.msg; }).join('\n• ') : '', effects: diffEffects(b, a) };
@@ -862,7 +884,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       var cols = ['spay', 'tmoves', 'suppliers', 'payments', 'moves', 'money', 'invoices', 'customers', 'cphotos', 'items', 'audit'];
       for (var c = 0; c < cols.length; c++) {
         var col = cols[c], ids = Object.keys(state.raw[col] || {});
-        await pool(ids.map(function (i) { return function () { return del(col, i); }; }), 5);
+        await pool(ids.map(function (i) { return function () { return del(col, i, true); }; }), 5);
       }
       state.detail = null;
       await logAudit('clear', 'تم مسح كل البيانات', '');
@@ -1196,7 +1218,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       var cls = m.type === 'in' ? 'p-in' : m.type === 'out' ? 'p-sold' : 'p-adj';
       var lbl = m.type === 'in' ? 'وارد' : m.type === 'out' ? (m.gift ? 'هدية دعاية' : m.xchg ? 'استبدال' : 'صادر') : (m.xchg ? 'استبدال' : 'جرد');
       var vr = it ? vars(it) : null, c = m.color || DC, co0 = { hex: DHEX };
-      if (vr) vr.colors.forEach(function (x) { if (x.name === c) co0 = x; });
+      if (it) (it.colors || []).forEach(function (x) { if (x.name === c) co0 = x; });
       var who = (withItem ? '<b>' + esc(it ? it.name : 'صنف محذوف') + '</b> · ' : '') + cdot(co0, true) + ' ' + esc(dn(c)) + (m.size && m.size !== DS ? ' · <bdi>' + esc(m.size) + '</bdi>' : '');
       return '<li class="mrow"><div>' + who + ' <span class="pill ' + cls + '">' + lbl + '</span></div>' +
         '<div class="amt">' + (m.qty > 0 ? '+' : '−') + '<bdi>' + fmt(Math.abs(m.qty)) + '</bdi></div>' +
@@ -1718,6 +1740,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   /* ---------- returns ---------- */
   function retOf(iv) { return iv && iv.ret ? iv.ret : null; }
   function retValue(iv) { return iv && iv.ret ? Number(iv.ret.value) || 0 : 0; }
+  function retCharge(iv) { return iv && iv.ret ? Number(iv.ret.charge) || 0 : 0; }
   function ordDone(iv) {
     var k = ostOf(iv), r = retOf(iv);
     if (k === 'returned') return !!(r && r.rcv);
@@ -1732,7 +1755,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     state.ordctx = iv.id;
     var self = isSelf(iv.shipco);
     var h = '<form id="mform" data-kind="ordret" novalidate><h2 id="mtitle">مرتجع / رفض استلام · ' + invNo(iv.no) + '</h2>' +
-      '<div class="field"><label for="rt-reason">السبب</label><select id="rt-reason"><option value="رفض استلام">رفض استلام</option><option value="مرتجع">مرتجع</option></select></div>' +
+      '<div class="field"><label for="rt-reason">السبب</label><select id="rt-reason"><option value="رفض استلام">رفض استلام</option><option value="العميل غير رأيه">العميل غير رأيه</option><option value="مرتجع">مرتجع</option></select></div>' +
       '<div class="field"><label for="rt-date">التاريخ</label><input type="date" id="rt-date" value="' + today() + '"></div>' +
       '<span class="flabel">القطع الراجعة (سيب الكل لو الأوردر كله راجع)</span><ul class="list">' +
       iv.lines.map(function (l, k) {
@@ -1745,6 +1768,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
         (state.money[iv.id + '_ship'] && state.money[iv.id + '_ship'].atHandover ? '<p class="meta">مصروف الشحن الأصلي (' + fmt(iv.ship || 0) + ') اتسجّل قبل كده، ومش هيتكرر.</p>' : (iv.ship > 0 ? '<p class="meta">هيتسجّل كمان مصروف الشحن الأصلي (' + fmt(iv.ship) + ') مدفوع مقدم، لأنه ماكانش اتسجّل.</p>' : ''))
       : '<div class="field"><label for="rt-fee">مصروف الشحن (مبدئيًا نفس مبلغ الشحن، عدّله لو مختلف)</label><input id="rt-fee" inputmode="decimal" value="' + (iv.ship || 0) + '" autocomplete="off"></div>' +
       (self ? methodSel('rt-fm', 'cash', 'مصروف المواصلات اتدفع من') : '<p class="meta">مصروف الشحن بيتسجّل «شحن - لم يتم التسليم» ومستحق لـ ' + esc(iv.shipco || '') + '.</p>')) +
+      '<div class="field"><label class="chk"><input type="checkbox" id="rt-chg"> تحميل الشحن على العميل (بيتخصم من رصيده)</label>' +
+      '<input id="rt-chgv" inputmode="decimal" aria-label="مبلغ الشحن المحمّل على العميل" value="" disabled autocomplete="off" style="margin-top:6px"><p class="meta">المبلغ مبدئيًا = شحن الذهاب + شحن المرتجع، وتقدر تعدّله. لو العربون أقل منه الباقي بيبقى مطلوب من العميل. مش إيراد: بيقلّل مصروف الشحن.</p></div>' +
       '<div class="field"><label for="rt-cod">لو العميل استلم جزء: المتحصّل منه (سيبه فاضي = كل المتبقي)</label><input id="rt-cod" inputmode="decimal" placeholder="تلقائي" autocomplete="off"></div>' +
       (self ? methodSel('rt-cm', 'cash', 'التحصيل في') : '') +
       '<p class="meta">الإيراد الأصلي بيفضل زي ما هو، وبينزل إيراد جديد بالسالب بقيمة المرتجع. فلوس العميل المدفوعة مقدم بتتحوّل رصيد على حسابه.</p>' +
@@ -1763,8 +1788,16 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var iv = state.invoices[state.ordctx], h = $('#rt-hint'); if (!iv || !h) return;
     var c = retCalc(iv); if (!(c.rq > 0)) { h.textContent = ''; return; }
     var ov = $('#rt-val') ? $('#rt-val').value.trim() : '', v = c.full ? c.prop : (ov !== '' && !isNaN(optNum(ov)) ? r2(optNum(ov)) : c.prop);
-    var rem = Math.max(0, r2((iv.total || 0) - v - invPaid(iv)));
-    h.innerHTML = 'بنسبة الخصم: <b><bdi>' + fmt(c.prop) + '</bdi></b> · بسعر القطع كامل: <b><bdi>' + fmt(c.fullPrice) + '</bdi></b> · تكلفة الراجع: <bdi>' + fmt(c.cost) + '</bdi><br>المتبقي على العميل بعد المرتجع بالقيمة دي: <b class="' + (rem > 0.004 ? 'bad' : 'good') + '"><bdi>' + fmt(rem) + '</bdi></b> ج.م';
+    var chk = $('#rt-chg'), chv = $('#rt-chgv'), chg = 0;
+    if (chk && chv) {
+      chv.disabled = !chk.checked;
+      if (chk.checked) {
+        if (!chv.dataset.man) { var fe = $('#rt-fee'), fv = fe && fe.value.trim() !== '' ? optNum(fe.value) : 0; chv.value = String(r2((Number(iv.ship) || 0) + (isNaN(fv) ? 0 : fv))); }
+        chg = optNum(chv.value); if (isNaN(chg) || chg < 0) chg = 0;
+      } else chv.value = '';
+    }
+    var rem = Math.max(0, r2((iv.total || 0) - v + chg - invPaid(iv)));
+    h.innerHTML = 'بنسبة الخصم: <b><bdi>' + fmt(c.prop) + '</bdi></b> · بسعر القطع كامل: <b><bdi>' + fmt(c.fullPrice) + '</bdi></b> · تكلفة الراجع: <bdi>' + fmt(c.cost) + '</bdi><br>' + (chg > 0 ? 'رسوم شحن محمّلة: <b><bdi>' + fmt(chg) + '</bdi></b><br>' : '') + 'المتبقي على العميل بعد المرتجع بالقيمة دي: <b class="' + (rem > 0.004 ? 'bad' : 'good') + '"><bdi>' + fmt(rem) + '</bdi></b> ج.م';
   }
   async function saveOrdReturn() {
     var iv = state.invoices[state.ordctx]; if (!iv) { closeModal(); return; }
@@ -1784,7 +1817,13 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (!full && ovs !== '') { var ovn = optNum(ovs); if (isNaN(ovn) || ovn < 0 || ovn > (iv.total || 0) + 0.004) return err('قيمة المرتجع لازم تكون من صفر لـ ' + fmt(iv.total || 0) + '.', 'rt-val'); val = r2(ovn); }
     var fee = $('#rt-fee').value.trim() === '' ? 0 : optNum($('#rt-fee').value);
     if (isNaN(fee) || fee < 0) return err('مصروف الشحن لازم يكون رقم.', 'rt-fee');
-    var net = r2((iv.total || 0) - val), paid = invPaid(iv), rem = Math.max(0, r2(net - paid)), amt = 0;
+    var charge = 0;
+    if ($('#rt-chg') && $('#rt-chg').checked) {
+      charge = optNum($('#rt-chgv').value);
+      if (isNaN(charge) || charge <= 0) return err('اكتب مبلغ الشحن اللي هيتحمّل على العميل.', 'rt-chgv');
+      charge = r2(charge);
+    }
+    var net = r2((iv.total || 0) - val + charge), paid = invPaid(iv), rem = Math.max(0, r2(net - paid)), amt = 0;
     if (!full && rem > 0.004) {
       amt = $('#rt-cod').value.trim() === '' ? rem : optNum($('#rt-cod').value);
       if (isNaN(amt) || amt < 0 || amt > rem + 0.004) return err('المتحصّل لازم يكون من صفر لـ ' + fmt(rem) + '.', 'rt-cod');
@@ -1792,6 +1831,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var vid = iv.id, tag = 'أوردر فاتورة ' + invNo(iv.no), details = lines.map(function (x) { return lineDesc(iv, x.k, x.qty); }).join('، ');
     var tasks = [];
     tasks.push(function () { return put('money', vid + '_ret', { kind: 'income', amount: -val, category: 'مرتجع مبيعات', note: tag + ' · ' + reason + ' · ' + details, invoiceId: vid, retx: true, date: date, ts: Date.now() }); });
+    if (charge > 0) tasks.push(function () { return put('money', vid + '_rchg', { kind: 'expense', amount: -charge, category: 'استرداد شحن من العميل', note: tag + ' · ' + reason + ' · رسوم شحن محمّلة على العميل', invoiceId: vid, retx: true, chg: true, date: date, ts: Date.now() }); });
     var cfR = !self && shipCfg(iv.shipco), preR = state.money[vid + '_ship'], catR = full ? 'شحن - لم يتم التسليم (' + reason + ')' : 'شحن - تم التسليم';
     if (cfR) {
       var pmR = $('#rt-fm').value, noteR = tag + (full ? ' · ' + reason : ' · مرتجع جزئي') + ' · ' + iv.shipco;
@@ -1805,17 +1845,20 @@ form { display: flex; flex-direction: column; gap: 14px; }
     }
     if (amt > 0.004) tasks.push(function () { return put('payments', vid + '_cod', { invoiceId: vid, customerId: iv.customerId || '', amount: r2(amt), method: self ? $('#rt-cm').value : 'ship', shipco: self ? '' : iv.shipco, date: date, note: 'تحصيل عند التسليم (مرتجع جزئي)', ts: Date.now() }); });
     if (full && !iv.customerId) {
+      var chLeft = charge;
       arr(state.payments).filter(function (p) { return p.invoiceId === vid && p.method !== 'credit' && !p.refund && (Number(p.amount) || 0) > 0; }).forEach(function (p, i) {
-        tasks.push(function () { return put('payments', vid + '_rf' + i, { invoiceId: vid, customerId: '', amount: -(Number(p.amount) || 0), method: p.method || 'cash', refund: true, retx: true, date: date, note: 'رد فلوس مرتجع', ts: Date.now() }); });
+        var pa = Number(p.amount) || 0, tk = Math.min(chLeft, pa); chLeft = r2(chLeft - tk); pa = r2(pa - tk);
+        if (!(pa > 0)) return;
+        tasks.push(function () { return put('payments', vid + '_rf' + i, { invoiceId: vid, customerId: '', amount: -pa, method: p.method || 'cash', refund: true, retx: true, date: date, note: 'رد فلوس مرتجع', ts: Date.now() }); });
       });
     }
     state.saving = true; $('#f-save').disabled = true;
     try {
       await pool(tasks, 3);
-      var patch = { ost: full ? 'returned' : 'delivered', ret: { reason: reason, date: date, lines: lines, value: val, full: full, rcv: false, ts: Date.now() } };
+      var patch = { ost: full ? 'returned' : 'delivered', ret: { reason: reason, date: date, lines: lines, value: val, charge: charge, full: full, rcv: false, ts: Date.now() } };
       if (!full) patch.deliveredDate = date;
       await ordUpdate(iv, patch);
-      await logAudit('ord-return', 'مرتجع ' + (full ? 'كامل' : 'جزئي') + ' ' + tag + ' (' + reason + ') بقيمة ' + fmt(val) + ' ج.م', reason);
+      await logAudit('ord-return', 'مرتجع ' + (full ? 'كامل' : 'جزئي') + ' ' + tag + ' (' + reason + ') بقيمة ' + fmt(val) + ' ج.م' + (charge > 0 ? ' · شحن محمّل على العميل ' + fmt(charge) : ''), reason);
       closeModal(); render(); toast('اتسجّل المرتجع. لما القطع توصلك اضغط «استلمت المرتجع» وافحصها.');
     } catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
   }
@@ -1877,7 +1920,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function retNote(iv) {
     var r = retOf(iv); if (!r) return '';
     var n = r.lines.reduce(function (a, x) { return a + x.qty; }, 0);
-    return '<div class="meta" style="grid-column:1/-1"><span class="pill p-out">' + (r.full ? 'مرتجع' : 'مرتجع جزئي') + ' · ' + esc(r.reason) + '</span> <bdi>' + fmt(n) + '</bdi> قطعة بقيمة <bdi>' + fmt(r.value) + '</bdi> ج.م · ' +
+    return '<div class="meta" style="grid-column:1/-1"><span class="pill p-out">' + (r.full ? 'مرتجع' : 'مرتجع جزئي') + ' · ' + esc(r.reason) + '</span> <bdi>' + fmt(n) + '</bdi> قطعة بقيمة <bdi>' + fmt(r.value) + '</bdi> ج.م' + (Number(r.charge) > 0 ? ' · شحن محمّل على العميل <b class="bad"><bdi>' + fmt(r.charge) + '</bdi></b>' : '') + ' · ' +
       (r.rcv ? 'اتستلم واتفحص <bdi>' + showDate(r.rcvDate) + '</bdi>' + (r.loss ? ' · خسارة <b class="bad"><bdi>' + fmt(r.loss) + '</bdi></b>' : '') : (isSelf(iv.shipco) ? 'لسه ماتفحصش' : '<b>لسه عند ' + esc(iv.shipco || 'الشركة') + '</b>')) + '</div>';
   }
 
@@ -1949,7 +1992,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     arr(state.payments).forEach(function (p) { if (p.invoiceId === iv.id) s += Number(p.amount) || 0; });
     return r2(s);
   }
-  function invRemain(iv) { return iv.status === 'cancelled' ? 0 : Math.max(0, r2((iv.total || 0) - retValue(iv) - invPaid(iv))); }
+  function invRemain(iv) { return iv.status === 'cancelled' ? 0 : Math.max(0, r2((iv.total || 0) - retValue(iv) + retCharge(iv) - invPaid(iv))); }
   function custCredit(id) {
     var c = 0, ri = {};
     arr(state.payments).forEach(function (p) {
@@ -1963,7 +2006,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       if (iv.customerId !== id || !iv.ret || iv.status === 'cancelled') return;
       var cash = 0, cr = 0;
       arr(state.payments).forEach(function (p) { if (p.invoiceId === iv.id) { if (p.method === 'credit') cr += Number(p.amount) || 0; else cash += Number(p.amount) || 0; } });
-      c += Math.max(0, cash + cr - ((iv.total || 0) - retValue(iv))) - cr;
+      c += Math.max(0, cash + cr - ((iv.total || 0) - retValue(iv) + retCharge(iv))) - cr;
     });
     return Math.max(0, r2(c));
   }
@@ -2119,8 +2162,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return function (itemId, c, s) { var k = vkey(itemId, c, s); return Math.round(((v[k] || 0) + (adj[k] || 0)) * 1000) / 1000; };
   }
   function availColors(it, get, sel) {
-    var vr = vars(it);
-    return vr.colors.filter(function (c) { return c.name === sel || vr.sizes.some(function (s) { return get(it.id, c.name, s) > 1e-9; }); });
+    var vr = vars(it), all = vr.colors.slice();
+    (it.colors || []).forEach(function (c) { if (c.archived && c.name === sel) all.push(c); });
+    return all.filter(function (c) { return c.name === sel || vr.sizes.some(function (s) { return get(it.id, c.name, s) > 1e-9; }); });
   }
   function availSizes(it, color, get, l) {
     return vars(it).sizes.filter(function (s) { return get(it.id, color, s) > 1e-9 || (l && l.color === color && l.size === s); });
@@ -2325,6 +2369,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (iv.discount > 0) L.push('الخصم: ' + fmt(iv.discount));
     L.push('الصافي: ' + fmt(iv.total || 0));
     if (retValue(iv) > 0.004) L.push('المرتجع: ' + fmt(r2(retValue(iv))));
+    if (retCharge(iv) > 0.004) L.push('رسوم شحن: ' + fmt(r2(retCharge(iv))));
     L.push('المدفوع: ' + fmt(invPaid(iv)));
     var rem = invRemain(iv); L.push(rem > 0.004 ? 'المطلوب: ' + fmt(rem) + ' ج.م' : 'الحساب خالص ✅');
     L.push('', 'شكرًا لتعاملكم مع مخاوير الزين');
@@ -3130,7 +3175,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v58 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v62 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3209,7 +3254,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   /* --- item editor (draft) --- */
   function newDraft(it) {
     var d = { id: it ? it.id : '', name: it ? it.name : '', cat: it ? (it.cat || '') : '', cost: it ? String(it.cost || '') : '', price: it ? String(it.price || '') : '',
-      min: it ? String(it.min || '') : '', sys: it && it.sys ? it.sys : 'letters', colors: [], copts: [], sizes: [], sopts: [], qty: {}, cp: {} };
+      min: it ? String(it.min || '') : '', sys: it && it.sys ? it.sys : 'letters', colors: [], copts: [], sizes: [], sopts: [], qty: {}, cp: {}, arch: [] };
     var vr = it ? vars(it) : { colors: [], sizes: [] };
     if (it) {
       vr.colors.forEach(function (c) {
@@ -3217,6 +3262,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
         if (typeof c.cost === 'number' || typeof c.price === 'number') d.cp[c.name] = { cost: typeof c.cost === 'number' ? String(c.cost) : '', price: typeof c.price === 'number' ? String(c.price) : '' };
         if (!d.copts.some(function (x) { return x.name === c.name; })) d.copts.push({ name: c.name, hex: c.hex });
       });
+      (it.colors || []).forEach(function (c) { if (c.archived) d.arch.push(Object.assign({}, c)); });
       d.sizes = vr.sizes.slice();
     }
     d.sopts = SZ[d.sys].slice();
@@ -3237,8 +3283,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (d.colors.length) h += '<ul class="list">' + d.colors.map(function (c) {
       return '<li class="crow">' + cdot(c) + '<div style="min-width:0;flex:1"><b>' + esc(dn(c.name)) + '</b>' + (c.photo ? '' : '<div class="meta">من غير صورة</div>') + '</div>' +
         '<label class="btn sm" for="d-cfile" data-pt="' + esc(c.name) + '">' + (c.photo ? 'غيّر الصورة' : 'أضف صورة') + '</label>' +
-        '<button type="button" class="btn sm ghost" data-act="tc" data-name="' + esc(c.name) + '">شيل</button></li>';
+        (d.id && savedColor(d.id, c.name) ? '<button type="button" class="btn sm ghost" data-act="ac" data-name="' + esc(c.name) + '">أرشفة</button>' : '<button type="button" class="btn sm ghost" data-act="tc" data-name="' + esc(c.name) + '">شيل</button>') + '</li>';
     }).join('') + '</ul>';
+    if ((d.arch || []).length) h += '<span class="flabel" style="margin-top:10px">ألوان مؤرشفة (مخفية من المخزون والفواتير)</span><ul class="list">' + d.arch.map(function (c) {
+      return '<li class="crow">' + cdot(c) + '<div style="min-width:0;flex:1"><b>' + esc(dn(c.name)) + '</b><div class="meta">مؤرشف</div></div><button type="button" class="btn sm" data-act="rc" data-name="' + esc(c.name) + '">رجّعه</button></li>';
+    }).join('') + '</ul><p class="hint">لو كتبت اسم لون مؤرشف وضفته، بيرجع لوحده بصورته وأسعاره.</p>';
     return h + '<div class="addrow"><input id="d-cname" placeholder="اسم اللون (اختياري)" aria-label="اسم اللون" value="' + esc(d.cn || '') + '" autocomplete="off">' +
       '<label class="btn sm primary" for="d-cfile" data-pt="">إضافة لون بصورة</label><button type="button" class="btn sm" data-act="add-color-np">بدون صورة</button></div><input type="file" id="d-cfile" class="vh" accept="image/*" tabindex="-1">' +
       '<p class="hint">الأفضل لكل لون صورة (من الكاميرا أو المعرض). لو الجهاز مش بيفتح اختيار الصور، دوس "بدون صورة" وابعت الصورة لـClaude في المحادثة وهيضيفها.</p></div>';
@@ -3252,6 +3301,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var tgt = state.photoTarget; state.photoTarget = '';
     if (tgt) { var c = d.colors.filter(function (x) { return x.name === tgt; })[0]; if (c) c.photo = url; }
     else {
+      if (tryRestoreByName(d)) return;
       d.colors.push({ name: newColorName(d), hex: DHEX, photo: url });
       d.cn = '';
     }
@@ -3330,6 +3380,40 @@ form { display: flex; flex-direction: column; gap: 14px; }
       for (var i = 0; i < bs.length; i++) { if (bs[i].dataset.name === focusName) { bs[i].focus(); break; } }
     }
   }
+  function savedColor(itemId, name) { var it = state.items[itemId]; return !!(it && (it.colors || []).some(function (c) { return c.name === name && !c.archived; })); }
+  function nameKey(n) { return dn(n).trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').toLowerCase(); }
+  function restoreFromArch(d, a) {
+    var c = Object.assign({}, a); delete c.archived; delete c.archivedDate;
+    d.arch = d.arch.filter(function (x) { return x.name !== a.name; });
+    if (typeof c.cost === 'number' || typeof c.price === 'number') d.cp[c.name] = { cost: typeof c.cost === 'number' ? String(c.cost) : '', price: typeof c.price === 'number' ? String(c.price) : '' };
+    delete c.cost; delete c.price;
+    d.colors.push(c);
+    return c;
+  }
+  function tryRestoreByName(d) {
+    var nm = (d.cn || '').trim(); if (!nm) return false;
+    var k = nameKey(nm), a = (d.arch || []).filter(function (x) { return nameKey(x.name) === k; })[0];
+    if (!a) return false;
+    restoreFromArch(d, a); d.cn = ''; paintItem(); toast('اللون «' + dn(a.name) + '» كان مؤرشف واترجّع بصورته وأسعاره.');
+    return true;
+  }
+  function archiveColor(name) {
+    var d = state.draft; if (!d || !d.id) return; syncDraft();
+    var i = -1; d.colors.forEach(function (c, k) { if (c.name === name) i = k; });
+    if (i < 0) return;
+    if (d.colors.length < 2) return err('لازم يفضل لون واحد شغال على الأقل.');
+    var it = state.items[d.id], sm = stockMap(), left = 0;
+    (it ? vars(it).sizes : []).forEach(function (sz) { left += sm.v[vkey(d.id, name, sz)] || 0; });
+    if (Math.abs(left) > 1e-9) return err('اللون ده لسه فيه ' + fmt(left) + ' قطعة. صفّرها (بيع أو جرد) الأول وبعدها أرشفه.');
+    var c = d.colors.splice(i, 1)[0], o = d.cp[name], a = Object.assign({}, c, { archived: true, archivedDate: today() });
+    if (o) { if (String(o.cost).trim() !== '' && !isNaN(optNum(o.cost))) a.cost = optNum(o.cost); if (String(o.price).trim() !== '' && !isNaN(optNum(o.price))) a.price = optNum(o.price); }
+    delete d.cp[name]; d.arch.push(a); paintItem();
+  }
+  function restoreColor(name) {
+    var d = state.draft; if (!d) return; syncDraft();
+    var a = (d.arch || []).filter(function (x) { return x.name === name; })[0]; if (!a) return;
+    restoreFromArch(d, a); paintItem();
+  }
   function toggleColor(name) {
     var d = state.draft; syncDraft();
     var i = -1; d.colors.forEach(function (c, k) { if (c.name === name) i = k; });
@@ -3351,7 +3435,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     paintItem('ts', name);
   }
   function newColorName(d) {
-    var nm = (d.cn || '').trim(), have = {}; d.colors.forEach(function (x) { have[x.name] = 1; have[dn(x.name)] = 1; });
+    var nm = (d.cn || '').trim(), have = {}; d.colors.concat(d.arch || []).forEach(function (x) { have[x.name] = 1; have[dn(x.name)] = 1; });
     if (nm && !have[nm]) return nm;
     var n = d.colors.length + 1, base = nm || 'لون';
     while (have[base + ' ' + n]) n++;
@@ -3359,6 +3443,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
   function addColorNoPhoto() {
     var d = state.draft; if (!d) return; syncDraft();
+    if (tryRestoreByName(d)) return;
     d.colors.push({ name: newColorName(d), hex: DHEX });
     d.cn = ''; paintItem();
   }
@@ -3418,6 +3503,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     state.saving = true; $('#f-save').disabled = true;
     try {
       var data = { name: name, cat: d.cat.trim(), sys: d.sys, colors: cs.map(function (c) { return Object.assign({ name: c.name, hex: c.hex }, c.code ? { code: c.code } : {}, c.label ? { label: c.label } : {}, c.photo ? { photo: c.photo } : {}, cdata[c.name]); }), sizes: ss, cost: cost, price: price, min: min };
+      data.colors = data.colors.concat((d.arch || []).map(function (c) { return Object.assign({}, c); }));
+      var oldArch = id && state.items[id] ? (state.items[id].colors || []).filter(function (c) { return c.archived; }).map(function (c) { return c.name; }) : [], newArch = (d.arch || []).map(function (c) { return c.name; });
       if (!id) {
         var nid = uid();
         await put('items', nid, Object.assign(data, { ts: Date.now() }));
@@ -3427,6 +3514,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
         closeModal(); state.tab = 'stock'; state.detail = nid; state.sel = null; render();
       } else {
         await put('items', id, Object.assign(clean(state.items[id] || {}), data));
+        for (var ai = 0; ai < newArch.length; ai++) if (oldArch.indexOf(newArch[ai]) < 0) await logAudit('archive-color', 'أرشفة لون: ' + name + ' · ' + dn(newArch[ai]), '');
+        for (var ri = 0; ri < oldArch.length; ri++) if (newArch.indexOf(oldArch[ri]) < 0) await logAudit('unarchive-color', 'استرجاع لون: ' + name + ' · ' + dn(oldArch[ri]), '');
         closeModal(); render();
       }
     } catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
@@ -4075,8 +4164,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
       (ds.n ? scrTable(ds.sections[0]) + '<h3 style="font-size:14px;margin:18px 0 0">التسوية</h3>' + scrTable(ds.sections[1]) : '<p class="empty">مفيش أوردرات اتشحنت بالفلتر ده.</p>') + '<p class="hint">لتقرير يوم واحد اختار نفس التاريخ في الخانتين أو دوس «النهاردة». تاريخ الشحن هو اليوم اللي سلّمت فيه الأوردر لشركة الشحن.</p></section>';
     return h;
   }
-  function repFin() {
-    var r = range(state.period), F = periodFin(r), ALL = periodFin(range('all')), pos = 0, neg = 0;
+  function repFin(opt) {
+    opt = opt || {};
+    var r = opt.r || range(state.period), lbl = opt.label || PERIODS[state.period], F = periodFin(r), ALL = periodFin(range('all')), pos = 0, neg = 0;
     arr(state.money).forEach(function (x) { if (x.kind === 'income' && inR(x.date, r)) { if (x.amount >= 0) pos += x.amount; else neg += -x.amount; } });
     var gross = r2(F.inc - F.cogs), net = r2(gross - F.exp + F.adjV + F.xV);
     var inc = [['إجمالي المبيعات', r2(pos)], ['مرتجعات المبيعات', -r2(neg)], ['صافي المبيعات', r2(F.inc)], ['تكلفة المبيعات (بعد المرتجعات)', -r2(F.cogs)], ['مجمل الربح', gross]];
@@ -4123,25 +4213,31 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var profitAll = r2(ALL.inc - ALL.cogs - ALL.exp + adj), capTotal = r2(cin + unrec);
     var capRows = [['رأس المال (إضافات الرصيد)', r2(cin)]];
     if (Math.abs(unrec) > 1) capRows.push(['مخزون أول المدة (بدون قيد شراء)', unrec]);
-    capRows.push(['إجمالي رأس المال (ثابت، بيتغيّر بس لما تضيف رصيد)', capTotal], ['الأرباح التراكمية (من الأول لحد دلوقتي)', profitAll], ['المسحوبات', cout ? -r2(cout) : 0], ['صافي حقوق الملكية', E]);
+    var rc = opt.reClosing || lastClose();
+    capRows.push(['إجمالي رأس المال (ثابت، بيتغيّر بس لما تضيف رصيد)', capTotal]);
+    if (rc) capRows.push(['أرباح مرحّلة (من سنين مقفولة لحد ' + showDate(rc.date) + ')', r2(rc.reTotal)], ['ربح بعد الإقفال', r2(profitAll - rc.profitCum)], ['مسحوبات بعد الإقفال', negz(r2(cout - rc.drawCum))]);
+    else capRows.push(['الأرباح التراكمية (من الأول لحد دلوقتي)', profitAll], ['المسحوبات', cout ? -r2(cout) : 0]);
+    capRows.push(['صافي حقوق الملكية', E]);
     var left = r2(profitAll - cout), freeCash = r2(cash - sup), canTake = Math.max(0, Math.min(left, freeCash));
-    var distRows = [['الأرباح التراكمية', profitAll], ['المسحوبات', cout ? -r2(cout) : 0], ['أرباح لسه ماتسحبتش (التراكمية − المسحوبات)', left],
+    var distRows = (rc ? [['أرباح مرحّلة (لحد ' + showDate(rc.date) + ')', r2(rc.reTotal)], ['ربح بعد الإقفال', r2(profitAll - rc.profitCum)], ['مسحوبات بعد الإقفال', negz(r2(cout - rc.drawCum))]] : [['الأرباح التراكمية', profitAll], ['المسحوبات', cout ? -r2(cout) : 0]]).concat([['أرباح لسه ماتسحبتش (التراكمية − المسحوبات)', left],
       ['الخزنة دلوقتي (كاش + فودافون + إنستا)', r2(cash)], ['ناقص: مستحق للموردين', -r2(sup)], ['سيولة فاضية بعد الموردين', freeCash],
-      ['المبلغ اللي تقدر تسحبه فعلًا دلوقتي (الأقل من الأرباح اللي ماتسحبتش والسيولة الفاضية)', r2(canTake)]];
+      ['المبلغ اللي تقدر تسحبه فعلًا دلوقتي (الأقل من الأرباح اللي ماتسحبتش والسيولة الفاضية)', r2(canTake)]]);
     if (ar > 0.004) distRows.push(['ملاحظة: مستحق من العملاء ولسه ماتحصّلش (جزء من الأرباح عندهم)', r2(ar)]);
     var secs = [
-      { title: 'قائمة الدخل · ' + PERIODS[state.period], cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: inc },
+      { title: 'قائمة الدخل · ' + lbl, cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: inc },
       { title: 'المركز المالي · لحد دلوقتي', cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: bal },
       { title: 'رأس المال وحقوق الملكية · لحد دلوقتي', cols: [{ h: 'البند', w: 34 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: capRows },
       { title: 'المبلغ القابل للتوزيع · لحد دلوقتي', cols: [{ h: 'البند', w: 44 }, { h: 'المبلغ (ج.م)', w: 14, n: 1 }], rows: distRows },
       { title: 'مراجعة المعادلات (الفرق المسموح ١ جنيه)', cols: [{ h: 'المعادلة', w: 44 }, { h: 'المتوقع', w: 12, n: 1 }, { h: 'الفعلي', w: 12, n: 1 }, { h: 'الفرق', w: 10, n: 1 }, { h: 'النتيجة', w: 10 }], rows: chk }
     ];
     if (row.length) secs.push({ title: 'الفواتير اللي فيها فرق', cols: [{ h: 'الفاتورة', w: 9 }, { h: 'المعادلة', w: 38 }, { h: 'المتوقع', w: 11, n: 1 }, { h: 'الفعلي', w: 11, n: 1 }, { h: 'الفرق', w: 10, n: 1 }], rows: row });
-    return mkDs({ title: 'القوائم المالية ومراجعة الحسابات', file: 'قوائم مالية - ' + today(), sheet: 'القوائم المالية', sub: 'الدخل: ' + PERIODS[state.period] + ' · المركز المالي والمراجعة: لحد دلوقتي',
+    finBad = bad;
+    return mkDs({ title: 'القوائم المالية ومراجعة الحسابات', file: 'قوائم مالية - ' + today(), sheet: 'القوائم المالية', sub: 'الدخل: ' + lbl + ' · المركز المالي والمراجعة: لحد دلوقتي',
       kpi: [['صافي الربح', money(net), net < 0 ? 'bad' : 'good'], ['تقدر تسحب دلوقتي', money(r2(canTake)), canTake > 0 ? 'good' : ''], ['حقوق الملكية', money(E), E < 0 ? 'bad' : ''], ['مراجعة المعادلات', bad ? '<bdi>' + bad + '</bdi> فيها فرق' : 'كلها سليمة', bad ? 'bad' : 'good']], sections: secs });
   }
   function buildDs(key) {
     if (key === 'rep:fin') return repFin();
+    if (key.indexOf('yc:') === 0) { var ycr = settingDoc('yc_' + key.slice(3)); return ycr && ycr.ds ? JSON.parse(ycr.ds) : null; }
     if (key === 'shipord') return shipOrdDs();
     if (key === 'inv') return dsInvoices();
     if (key === 'ord') return dsOrders();
@@ -4171,12 +4267,191 @@ form { display: flex; flex-direction: column; gap: 14px; }
     ds.sections.forEach(function (s) { h += (s.title ? '<h3 style="font-size:14px;margin:18px 0 0">' + esc(s.title) + '</h3>' : '') + scrTable(s); });
     return h + '</section>';
   }
+  /* ---------- year-end closing ---------- */
+  var finBad = 0;
+  function negz(x) { return x ? -x : 0; }
+  function fixDig(t) { return String(t || '').replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); }); }
+  function closures() { return arr(state.settings || {}).filter(function (x) { return x.kind === 'yearclose'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; }); }
+  function lastClose() { var c = closures(); return c.length ? c[c.length - 1] : null; }
+  function settingDoc(id) { return (state.settings || {})[id] || null; }
+  function profitTo(D) {
+    var F = periodFin(['0000-00-00', D]), adj = 0;
+    arr(state.moves).forEach(function (m) { if (m.type === 'adj' && m.date <= D) adj += (Number(m.qty) || 0) * (Number(m.cost) || 0); });
+    return r2(F.inc - F.cogs - F.exp + adj);
+  }
+  function drawTo(D) {
+    var t = 0;
+    arr(state.tmoves).forEach(function (x) { if (x.settle) return; var k = x.kind || 'in'; if (k !== 'in' && k !== 'xfer' && x.date <= D) t += Number(x.amount) || 0; });
+    return r2(t);
+  }
+  function nextDay(d) { var q = d.split('-'); return iso(new Date(+q[0], +q[1] - 1, +q[2] + 1)); }
+  function closeCands() {
+    var lc = lastClose(), y1 = new Date().getFullYear(), y0;
+    if (lc) y0 = Number(lc.year) + 1;
+    else {
+      var mn = '9999';
+      ['invoices', 'money', 'moves', 'payments', 'tmoves'].forEach(function (c) { arr(state[c]).forEach(function (x) { if (x.date && x.date < mn) mn = x.date; }); });
+      y0 = mn === '9999' ? y1 : Number(mn.slice(0, 4));
+    }
+    var out = []; for (var y = y0; y <= y1; y++) out.push(y); return out;
+  }
+  function stockExp(D, mode) {
+    var v = {};
+    arr(state.moves).forEach(function (m) { if (mode === 'dec' && m.date > D) return; var k = vkey(m.itemId, m.color || DC, m.size || DS); v[k] = (v[k] || 0) + (Number(m.qty) || 0); });
+    Object.keys(v).forEach(function (k) { v[k] = Math.round(v[k] * 1000) / 1000; });
+    return v;
+  }
+  function trExp(D, mode) {
+    rebuildMethods();
+    var b = {}; METHODS.forEach(function (m) { b[m[0]] = 0; });
+    ledger().forEach(function (e) { if (mode === 'dec' && e.date > D) return; b[e.m in b ? e.m : 'cash'] += e.amt; });
+    METHODS.forEach(function (m) { b[m[0]] = r2(b[m[0]]); });
+    return b;
+  }
+  var CNT_COLS = { ic: ['moves'], tc: ['money', 'payments', 'tmoves', 'spay'] };
+  function countState(kind, Y, D) {
+    var rec = settingDoc(kind + '_' + Y); if (!rec) return { s: 'none' };
+    var bad = false;
+    CNT_COLS[kind].forEach(function (c) { arr(state.raw[c] || {}).forEach(function (x) { if (x.yearcount) return; if (x.date && x.date <= D && ((x.ts || 0) > rec.ts || (x.voidTs || 0) > rec.ts)) bad = true; }); });
+    return { s: bad ? 'stale' : 'ok', rec: rec };
+  }
+  function closeInfo(Y) {
+    var D = Y + '-12-31', lc = lastClose(), prevD = lc ? lc.date : '', start = prevD ? nextDay(prevD) : '0000-00-00';
+    repFin();
+    var errs = integrity().filter(function (e) { return e.sev === 'err'; }).length;
+    var open = arr(state.invoices).filter(function (iv) { return isOrder(iv) && !ordDone(iv); });
+    var ic = countState('ic', Y, D), tc = countState('tc', Y, D);
+    var pc = profitTo(D), dc = drawTo(D), pY = r2(pc - (prevD ? profitTo(prevD) : 0)), dY = r2(dc - (prevD ? drawTo(prevD) : 0));
+    var F = periodFin([start, D]);
+    var I = { Y: Y, D: D, prevD: prevD, start: start, open: open, errs: errs, bad: finBad, ic: ic, tc: tc, profitCum: pc, drawCum: dc, profitY: pY, drawY: dY, reTotal: r2(pc - dc), F: F,
+      label: start === '0000-00-00' ? 'من البداية لحد ' + showDate(D) : 'من ' + showDate(start) + ' لحد ' + showDate(D) };
+    I.timeOk = today() >= D;
+    I.ok = I.timeOk && !open.length && !errs && !finBad && ic.s === 'ok' && tc.s === 'ok';
+    return I;
+  }
+  function closeView() {
+    var cl = closures(), cands = closeCands(), h = '<section class="panel" aria-labelledby="h-cl"><h2 id="h-cl">إقفال السنة المالية</h2>';
+    if (cl.length) {
+      h += '<p class="meta" style="margin-top:6px">سنين اتقفلت:</p><ul class="list">' + cl.map(function (c) {
+        return '<li class="mrow"><div><b>سنة <bdi>' + c.year + '</bdi></b> · اتقفلت <bdi>' + showDate(c.date) + '</bdi><div class="meta">ربح ' + money(c.profit) + ' · مسحوبات ' + money(c.draw) + ' · مرحّل ' + money(c.carried) + ' · إجمالي أرباح مرحّلة ' + money(c.reTotal) + '</div></div>' +
+          '<div class="rowact"><button type="button" class="btn sm" data-act="cl-view" data-y="' + c.year + '">القوائم المحفوظة</button></div></li>';
+      }).join('') + '</ul>';
+    }
+    if (!cands.length) return h + '<p class="empty">مفيش سنة مفتوحة تتقفل دلوقتي.</p></section>';
+    var Y = state.cly; if (cands.indexOf(Y) === -1) { Y = cands[cands.length - 1]; cands.forEach(function (y) { if (y + '-12-31' <= today()) Y = y; }); state.cly = Y; }
+    var I = closeInfo(Y), mode = state.clmode || 'now';
+    h += '<p class="meta" style="margin-top:8px">السنة اللي هتتقفل (بتنتهي ٣١ ديسمبر):</p><div class="chips">' + cands.map(function (y) { return '<button type="button" class="chip solid" data-act="cl-year" data-y="' + y + '" aria-pressed="' + (y === Y) + '">' + y + '</button>'; }).join('') + '</div>';
+    h += '<p class="meta" style="margin-top:10px">الجرد الفعلي بيتقارن بإيه؟</p><div class="chips"><button type="button" class="chip solid" data-act="cl-mode" data-v="now" aria-pressed="' + (mode === 'now') + '">رصيد السيستم دلوقتي</button><button type="button" class="chip solid" data-act="cl-mode" data-v="dec" aria-pressed="' + (mode === 'dec') + '">رصيد ٣١ ديسمبر</button></div>' +
+      '<p class="hint">اختار «دلوقتي» لو عديت القطع والفلوس فعليًا النهارده، و«٣١ ديسمبر» لو العد كان بتاع يوم ٣١ والسيستم فيه حركات يناير بعده. فروق الجرد بتتسجل بتاريخ ٣١ ديسمبر في الحالتين.</p>';
+    function row(ok, t, d, btn) { return '<li class="mrow"><div><b class="' + (ok ? 'good' : 'bad') + '">' + (ok ? '✓' : '✗') + '</b> ' + t + (d ? '<div class="meta">' + d + '</div>' : '') + '</div>' + (btn ? '<div class="rowact">' + btn + '</div>' : '') + '</li>'; }
+    h += '<h3 style="font-size:14px;margin:16px 0 0">قايمة الفحص قبل الإقفال</h3><ul class="list">';
+    h += row(I.timeOk, 'وصلنا لـ ' + showDate(I.D) + ' أو بعده', I.timeOk ? '' : 'لسه قبل التاريخ ده: المعاينة متاحة، لكن الإقفال لأ.');
+    h += row(!I.open.length, 'مفيش أوردر شحن مفتوح', I.open.length ? esc(I.open.length + ' أوردر لسه مخلصش: ') + I.open.slice(0, 8).map(function (iv) { return '<bdi>' + invNo(iv.no) + '</bdi> (' + esc(ostName(ostOf(iv))) + ')'; }).join('، ') + (I.open.length > 8 ? '…' : '') : '');
+    h += row(!I.errs, 'فحص الحسابات من غير أخطاء', I.errs ? '<bdi>' + I.errs + '</bdi> خطأ، راجع تاب «فحص الحسابات».' : '');
+    h += row(!I.bad, 'معادلات القوائم المالية سليمة', I.bad ? '<bdi>' + I.bad + '</bdi> معادلة فيها فرق، راجع «القوائم المالية».' : '');
+    h += row(I.ic.s === 'ok', 'جرد المخزون متأكد', I.ic.s === 'none' ? 'لسه ماتعملش.' : I.ic.s === 'stale' ? 'اتسجلت حركات بتاريخ ' + showDate(I.D) + ' أو قبله بعد الجرد، لازم تعيده.' : 'اتأكد ' + showDate(I.ic.rec.date) + ' · فروق: ' + fmt(I.ic.rec.diffs || 0), '<button type="button" class="btn sm primary" data-act="cl-inv">' + (I.ic.s === 'none' ? 'ابدأ الجرد' : 'أعد الجرد') + '</button>');
+    h += row(I.tc.s === 'ok', 'جرد الخزن متأكد', I.tc.s === 'none' ? 'لسه ماتعملش.' : I.tc.s === 'stale' ? 'اتسجلت حركات خزنة بتاريخ ' + showDate(I.D) + ' أو قبله بعد الجرد، لازم تعيده.' : 'اتأكد ' + showDate(I.tc.rec.date), '<button type="button" class="btn sm primary" data-act="cl-tr">' + (I.tc.s === 'none' ? 'ابدأ جرد الخزن' : 'أعد الجرد') + '</button>');
+    h += '</ul>';
+    var F = I.F, net = I.profitY;
+    h += '<h3 style="font-size:14px;margin:16px 0 0">معاينة الإقفال · ' + esc(I.label) + '</h3><dl class="lines">' +
+      [['صافي المبيعات', F.inc], ['تكلفة المبيعات', -F.cogs], ['المصروفات', -F.exp], ['فروق الجرد', F.adjV], ['صافي ربح الفترة', net], ['مسحوبات الفترة', -I.drawY], ['اللي بيتحوّل لأرباح مرحّلة', r2(net - I.drawY)], ['إجمالي الأرباح المرحّلة بعد الإقفال', I.reTotal]].map(function (x, i, a) {
+        return '<div class="line' + (i >= 4 ? ' total' : ' sm') + '"><dt>' + x[0] + '</dt><dd class="' + (x[1] < 0 ? 'bad' : '') + '">' + signed(x[1]) + '</dd></div>'; }).join('') + '</dl>';
+    if (I.drawY > net + 0.5) h += '<p class="err">تحذير: المسحوبات أكتر من ربح الفترة، والمرحّل هيبقى بالسالب.</p>';
+    h += '<p class="hint">رأس المال ثابت ومبيتغيّرش بالإقفال. بعد الإقفال أي عملية بتاريخ ' + showDate(I.D) + ' أو قبله بتتمنع، ومفيش زرار لفتح الفترة.</p>';
+    h += '<div class="btnrow" style="margin-top:12px"><button type="button" class="btn danger" data-act="cl-go"' + (I.ok ? '' : ' disabled') + '>إقفال سنة ' + Y + '</button></div>';
+    return h + '</section>';
+  }
+  function invCountHtml() {
+    var Y = state.cly, D = Y + '-12-31', mode = state.clmode || 'now', ex = stockExp(D, mode), n = 0, hasZ = false;
+    var h = '<form id="mform" data-kind="invcount" novalidate><h2 id="mtitle">جرد المخزون · سنة ' + Y + '</h2><p class="meta">بتقارن بـ' + (mode === 'dec' ? 'رصيد يوم ' + showDate(D) : 'رصيد السيستم دلوقتي') + '. اكتب الكمية الفعلية لكل سطر عليه رصيد، أو دوس «كله مطابق» للصنف. الأصناف اللي رصيدها صفر بتتعبّى ٠ لوحدها بس لازم تراجعها.</p>';
+    arr(state.items).filter(function (i) { return !i.archived; }).sort(byName).forEach(function (it) {
+      var vr = vars(it), nz = [], z = [];
+      vr.colors.forEach(function (c) { vr.sizes.forEach(function (sz) { var e = ex[vkey(it.id, c.name, sz)] || 0, o = { c: c.name, s: sz, e: e }; (e !== 0 ? nz : z).push(o); }); });
+      function li(o) {
+        n++; var lab = dn(o.c) + (o.s && o.s !== DS ? ' · ' + o.s : '');
+        return '<li class="mrow"><div>' + esc(lab) + '<div class="meta">الرصيد: <bdi>' + fmt(o.e) + '</bdi></div></div><div class="field" style="margin:0;width:90px"><input class="cin" id="ic-' + n + '" data-i="' + it.id + '" data-c="' + esc(o.c) + '" data-s="' + esc(o.s) + '" data-e="' + o.e + '" data-l="' + esc(it.name + ' ' + lab) + '" inputmode="decimal" aria-label="' + esc('الكمية الفعلية ' + lab) + '" autocomplete="off"></div></li>';
+      }
+      if (z.length) hasZ = true;
+      h += '<div class="panel" style="padding:10px;margin:8px 0"><div class="row2" style="align-items:center"><b>' + esc(it.name) + '</b><button type="button" class="btn sm" data-act="cnt-ok" data-i="' + it.id + '">كله مطابق</button></div><ul class="list">' + nz.map(li).join('') + '</ul>' +
+        (z.length ? '<details><summary>رصيد صفر (<bdi>' + z.length + '</bdi>) · لو لقيت قطعة اكتب عددها</summary><ul class="list">' + z.map(li).join('') + '</ul></details>' : '') + '</div>';
+    });
+    if (hasZ) h += '<label class="chk"><input type="checkbox" id="ic-z"> راجعت الأصناف اللي رصيدها صفر</label>';
+    return h + '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">تأكيد الجرد</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  async function saveInvCount() {
+    if (offBlock('جرد نهاية السنة')) return;
+    var Y = state.cly, D = Y + '-12-31', ins = [].slice.call(document.querySelectorAll('#mform .cin')), diffs = [];
+    var z = $('#ic-z'); if (z && !z.checked) return err('راجع الأصناف اللي رصيدها صفر وعلّم «راجعت الأصفار».', 'ic-z');
+    for (var i = 0; i < ins.length; i++) {
+      var inp = ins[i], e = Number(inp.dataset.e), v = inp.value.trim(), a;
+      if (v === '') { if (e !== 0) return err('اكتب الكمية الفعلية أو دوس «كله مطابق»: ' + inp.dataset.l + '.', inp.id); a = 0; }
+      else { a = optNum(v); if (isNaN(a) || a < 0) return err('الكمية لازم تكون رقم: ' + inp.dataset.l + '.', inp.id); }
+      var d = Math.round((a - e) * 1000) / 1000; if (d !== 0) diffs.push({ i: inp.dataset.i, c: inp.dataset.c, s: inp.dataset.s, d: d });
+    }
+    state.saving = true; $('#f-save').disabled = true;
+    try {
+      var vd = 0;
+      await pool(diffs.map(function (x) { var it = state.items[x.i], cost = it ? cpOf(it, x.c).cost : 0; vd += x.d * cost; return function () { return put('moves', uid(), { itemId: x.i, color: x.c, size: x.s, type: 'adj', qty: x.d, price: 0, cost: cost, date: D, note: 'جرد نهاية السنة ' + Y, yearcount: Y, ts: Date.now() }); }; }), 5);
+      await put('settings', 'ic_' + Y, { kind: 'invcount', year: Y, mode: state.clmode || 'now', date: today(), diffs: diffs.length, valueDiff: r2(vd), ts: Date.now() });
+      await logAudit('year-count', 'جرد مخزون نهاية سنة ' + Y + ': ' + diffs.length + ' فرق بقيمة ' + fmt(r2(vd)) + ' ج.م', '');
+      closeModal(); render(); toast('اتأكد جرد المخزون. فروق: ' + diffs.length);
+    } catch (e2) { fail(e2); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
+  }
+  function trCountHtml() {
+    var Y = state.cly, D = Y + '-12-31', mode = state.clmode || 'now', ex = trExp(D, mode);
+    var h = '<form id="mform" data-kind="trcount" novalidate><h2 id="mtitle">جرد الخزن · سنة ' + Y + '</h2><p class="meta">اكتب الرصيد الفعلي لكل خزنة (الفلوس اللي في الدرج أو المحفظة أو التطبيق). بتقارن بـ' + (mode === 'dec' ? 'رصيد يوم ' + showDate(D) : 'رصيد السيستم دلوقتي') + '. لازم الرصيدين يتطابقوا، ولو في فرق سجّله بعملية عادية الأول.</p>';
+    METHODS.forEach(function (m, k) {
+      h += '<div class="field"><label for="tc-' + k + '">' + esc(m[1]) + ' · السيستم: <bdi>' + fmt(ex[m[0]] || 0) + '</bdi></label><input class="tin" id="tc-' + k + '" data-k="' + esc(m[0]) + '" data-e="' + (ex[m[0]] || 0) + '" data-l="' + esc(m[1]) + '" inputmode="decimal" autocomplete="off"></div>';
+    });
+    return h + '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">تأكيد جرد الخزن</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  async function saveTrCount() {
+    if (offBlock('جرد الخزن')) return;
+    var Y = state.cly, ins = [].slice.call(document.querySelectorAll('#mform .tin')), bad = [];
+    for (var i = 0; i < ins.length; i++) {
+      var v = ins[i].value.trim(); if (v === '') return err('اكتب رصيد ' + ins[i].dataset.l + ' (لو صفر اكتب 0).', ins[i].id);
+      var a = optNum(v); if (isNaN(a)) return err('الرصيد لازم يكون رقم: ' + ins[i].dataset.l + '.', ins[i].id);
+      var e = Number(ins[i].dataset.e); if (Math.abs(a - e) > 0.5) bad.push(ins[i].dataset.l + ': السيستم ' + fmt(e) + ' والفعلي ' + fmt(a) + ' (فرق ' + fmt(r2(a - e)) + ')');
+    }
+    if (bad.length) return err('في فرق: ' + bad.join(' | ') + '. سجّل الفرق بعملية عادية (مصروف، سحب، تحصيل، تحويل) وارجع جرّب.');
+    state.saving = true; $('#f-save').disabled = true;
+    try {
+      await put('settings', 'tc_' + Y, { kind: 'trcount', year: Y, mode: state.clmode || 'now', date: today(), ts: Date.now() });
+      await logAudit('year-count', 'جرد خزن نهاية سنة ' + Y + ': كل الخزن متطابقة', '');
+      closeModal(); render(); toast('اتأكد جرد الخزن.');
+    } catch (e2) { fail(e2); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
+  }
+  function closeConfirmHtml(I) {
+    return '<form id="mform" data-kind="yclose" novalidate><h2 id="mtitle">إقفال سنة ' + I.Y + '</h2>' +
+      '<p class="meta">هيتسجّل إقفال ' + esc(I.label) + ': ربح <b><bdi>' + fmt(I.profitY) + '</bdi></b> − مسحوبات <b><bdi>' + fmt(I.drawY) + '</bdi></b> = <b><bdi>' + fmt(r2(I.profitY - I.drawY)) + '</bdi></b> أرباح مرحّلة، والإجمالي المرحّل <b><bdi>' + fmt(I.reTotal) + '</bdi></b> ج.م. هتتحفظ نسخة من القوائم المالية.</p>' +
+      '<p class="err" style="margin-top:8px">بعد الإقفال مفيش رجوع: أي عملية بتاريخ ' + showDate(I.D) + ' أو قبله بتتمنع، ومفيش زرار لفتح الفترة.</p>' +
+      '<div class="field"><label for="yc-conf">اكتب «اقفل ' + I.Y + '» للتأكيد</label><input id="yc-conf" autocomplete="off"></div>' +
+      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn danger" id="f-save">أقفل السنة</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  async function saveClose() {
+    if (offBlock('إقفال السنة')) return;
+    var Y = state.cly, I = closeInfo(Y);
+    if (!I.ok) return err('لسه في شروط ماتحققتش. ارجع لقايمة الفحص.');
+    if (fixDig($('#yc-conf').value).replace(/\s+/g, ' ').trim() !== 'اقفل ' + Y) return err('اكتب «اقفل ' + Y + '» بالظبط.', 'yc-conf');
+    state.saving = true; $('#f-save').disabled = true;
+    try {
+      var ds = repFin({ r: [I.start, I.D], label: I.label, reClosing: { date: I.D, profitCum: I.profitCum, drawCum: I.drawCum, reTotal: I.reTotal } });
+      ds.title = 'القوائم المالية · إقفال سنة ' + Y; ds.file = 'قوائم مالية - إقفال ' + Y; ds.sheet = 'إقفال ' + Y;
+      ds.sub = 'الدخل: ' + I.label + ' · المركز المالي وقت الإقفال (' + showDate(today()) + ')';
+      await put('settings', 'yc_' + Y, { kind: 'yearclose', year: Y, date: I.D, closedOn: today(), start: I.start, profit: I.profitY, draw: I.drawY, carried: r2(I.profitY - I.drawY), reTotal: I.reTotal, profitCum: I.profitCum, drawCum: I.drawCum, sales: r2(I.F.inc), ds: JSON.stringify(ds), ts: Date.now() });
+      await logAudit('year-close', 'إقفال سنة ' + Y + ': ربح ' + fmt(I.profitY) + ' − مسحوبات ' + fmt(I.drawY) + ' = مرحّل ' + fmt(r2(I.profitY - I.drawY)), '');
+      closeModal(); state.rtype = 'ycv'; state.ycy = Y; render(); toast('اتقفلت سنة ' + Y + '. القوائم المحفوظة قدامك.');
+    } catch (e2) { fail(e2); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
+  }
+
   function viewReport() {
-    var T = [['stock', 'المخزون'], ['gallery', 'مخزون بالصور'], ['sales', 'المبيعات والأرباح'], ['cust', 'العملاء والمديونيات'], ['ship', 'الشحن والمرتجعات'], ['exp', 'المصروفات والخزنة'], ['fin', 'القوائم المالية']];
+    var T = [['stock', 'المخزون'], ['gallery', 'مخزون بالصور'], ['sales', 'المبيعات والأرباح'], ['cust', 'العملاء والمديونيات'], ['ship', 'الشحن والمرتجعات'], ['exp', 'المصروفات والخزنة'], ['fin', 'القوائم المالية'], ['close', 'إقفال السنة']];
     var h = '<section class="panel"><div class="chips" role="group" aria-label="نوع التقرير">' + T.map(function (c) {
       return '<button type="button" class="chip solid" data-act="rtype" data-v="' + c[0] + '" aria-pressed="' + (state.rtype === c[0]) + '">' + c[1] + '</button>'; }).join('') + '</div></section>';
     if (state.rtype === 'ship') h += shipOrdPanel();
     if (state.rtype === 'gallery') return h + galleryView();
+    if (state.rtype === 'close') return h + closeView();
+    if (state.rtype === 'ycv') return h + (settingDoc('yc_' + state.ycy) ? '<section class="panel"><div class="btnrow"><button type="button" class="btn sm" data-act="rtype" data-v="close">رجوع لإقفال السنة</button></div></section>' + repScreen('yc:' + state.ycy) : closeView());
     return h + (state.rtype === 'stock' || !T.some(function (c) { return c[0] === state.rtype; }) ? viewStockReport() : repScreen('rep:' + state.rtype));
   }
 
@@ -4315,6 +4590,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'back': function () { state.detail = null; state.confirm = null; render(); },
     'sel': function (b) { state.sel = { c: b.dataset.c, s: b.dataset.s }; render(); },
     'tc': function (b) { toggleColor(b.dataset.name); },
+    'ac': function (b) { archiveColor(b.dataset.name); },
+    'rc': function (b) { restoreColor(b.dataset.name); },
     'ts': function (b) { toggleSize(b.dataset.name); },
     'add-color': addColor,
     'add-color-np': addColorNoPhoto,
@@ -4341,6 +4618,13 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'g-img': function () { galleryImage(); },
     'g-pdf': function () { galleryPdf(); },
     'rtype': function (b) { state.rtype = b.dataset.v; render(); },
+    'cl-year': function (b) { state.cly = Number(b.dataset.y); render(); },
+    'cl-mode': function (b) { state.clmode = b.dataset.v; render(); },
+    'cl-view': function (b) { state.ycy = Number(b.dataset.y); state.rtype = 'ycv'; render(); },
+    'cl-inv': function () { openModal(invCountHtml(), 'invcount'); },
+    'cl-tr': function () { openModal(trCountHtml(), 'trcount'); },
+    'cl-go': function () { var I = closeInfo(state.cly); if (I.ok) openModal(closeConfirmHtml(I), 'yclose'); },
+    'cnt-ok': function (b) { document.querySelectorAll('#mform .cin[data-i="' + b.dataset.i + '"]').forEach(function (i) { if (Number(i.dataset.e) !== 0) i.value = i.dataset.e; }); },
     'sh-today': function () { state.shfrom = state.shto = today(); render(); },
     'sh-clear': function () { state.shfrom = state.shto = ''; render(); },
     'rcsort': function (b) { state.rcsort = b.dataset.v; render(); },
@@ -4496,11 +4780,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (ev.target.id !== 'mform') return;
     ev.preventDefault();
     if (state.saving) return;
-    var k = ev.target.dataset.kind;
+    var k = ev.target.dataset.kind, Lk = lockDate();
+    if (Lk) { var dids = ['f-date', 'v-date', 'o-date', 's-date', 'rt-date', 'r-date']; for (var di = 0; di < dids.length; di++) { var de = ev.target.querySelector('#' + dids[di]); if (de && de.value && de.value <= Lk) { err(lockMsg(Lk), dids[di]); return; } } }
     if ({ invoice: 'حفظ الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k] && offBlock({ invoice: 'الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k])) return;
     if (k === 'move' && ev.target.dataset.type !== 'in' && offBlock('حركات المخزون غير الوارد (صادر وجرد وهدايا)')) return;
     if (k === 'xchg') { if (!offBlock('الاستبدال مع المورد')) saveXchg(ev.target); return; }
-    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else saveMoney(ev.target);
+    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else if (k === 'invcount') saveInvCount(); else if (k === 'trcount') saveTrCount(); else if (k === 'yclose') saveClose(); else saveMoney(ev.target);
   });
   document.addEventListener('input', function (ev) {
     var t = ev.target;
@@ -4523,7 +4808,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     }
     else if (state.modal === 'gsearch') { gsUpdate(); }
     else if (state.modal === 'xchg') { xchgUpdate(t); }
-    else if (state.modal === 'ordret') { updateRetHint(); }
+    else if (state.modal === 'ordret') { if (t.id === 'rt-chgv') t.dataset.man = '1'; updateRetHint(); }
     else if (state.modal === 'ordrcv') { if (t.id === 'r-loss') t.dataset.man = '1'; updateRcv(); }
     else if (state.modal === 'invoice') { if (t.id === 'v-cname') updateCinfo(); updateInvLive(); }
     else if (t.closest && t.closest('#mform')) { updateTotal(); }
