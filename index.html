@@ -703,7 +703,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       var fx = { col: 'money', id: x.id }, d = describeDoc('money', x);
       if (x.pmove && !state.moves[x.pmove]) add('orph:pm:' + x.id, 'err', 'قيد حساب مورد حركته اتلغت: ' + d, fx);
       if (x.moveId && !state.moves[x.moveId]) add('orph:mo:' + x.id, 'err', 'قيد حركته مش موجودة: ' + d, fx);
-      if (x.ordId) { var ov = state.invoices[x.ordId]; if (!ov) add('orph:oo:' + x.id, 'err', 'مصروف شحن لأوردر مش موجود: ' + d, fx); else if (ov.status === 'cancelled' || (ostOf(ov) !== 'delivered' && ostOf(ov) !== 'returned')) add('orph:od:' + x.id, 'err', 'مصروف شحن على أوردر مش متسلّم أو ملغي: ' + d, fx); }
+      if (x.ordId) { var ov = state.invoices[x.ordId]; if (!ov) add('orph:oo:' + x.id, 'err', 'مصروف شحن لأوردر مش موجود: ' + d, fx); else if (ov.status === 'cancelled' || (ostOf(ov) !== 'delivered' && ostOf(ov) !== 'returned' && !(x.atHandover && ostOf(ov) === 'shipped'))) add('orph:od:' + x.id, 'err', 'مصروف شحن على أوردر مش متسلّم أو ملغي: ' + d, fx); }
       if (x.supplierId && !state.suppliers[x.supplierId]) add('orph:ms:' + x.id, 'err', 'قيد لمورد مش موجود: ' + d, fx);
       if (x.invoiceId) {
         var iv2 = state.invoices[x.invoiceId];
@@ -3175,7 +3175,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v62 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v63 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
