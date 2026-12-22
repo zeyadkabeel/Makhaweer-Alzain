@@ -1451,6 +1451,79 @@ form { display: flex; flex-direction: column; gap: 14px; }
     });
     return Object.keys(m).sort().map(function (k) { var a = m[k]; a.net = r2(a.held - a.fees - a.rcv + a.paid); a.up = shipCfg(a.name); return a; });
   }
+
+  /* ---- delivery manifest (handover sheet for the shipping company) ---- */
+  function mfEligible() {
+    return arr(state.invoices).filter(function (iv) {
+      var k = ostOf(iv), co = String(iv.shipco || '').trim();
+      return isOrder(iv) && (k === 'new' || k === 'ready' || k === 'packed') && co && !isSelf(co);
+    });
+  }
+  function mfRows() {
+    var m = state.mf || (state.mf = { co: '', td: false, off: {} }), t = today();
+    return mfEligible().filter(function (iv) {
+      if (m.co && String(iv.shipco).trim() !== m.co) return false;
+      if (m.td && !(iv.sdate && iv.sdate <= t)) return false;
+      return true;
+    }).sort(function (a, b) {
+      var ca = String(a.shipco).trim(), cb = String(b.shipco).trim();
+      if (ca !== cb) return ca < cb ? -1 : 1;
+      var sa = a.sdate || '9999', sb = b.sdate || '9999';
+      if (sa !== sb) return sa < sb ? -1 : 1;
+      return (a.no || 0) - (b.no || 0);
+    });
+  }
+  function mfSel() { var m = state.mf; return mfRows().filter(function (iv) { return !m.off[iv.id]; }); }
+  function mfPhone(iv) { var c = state.customers[iv.customerId]; return c && c.phone ? c.phone : ''; }
+  function mfSumTxt() {
+    var sel = mfSel(), tot = 0; sel.forEach(function (iv) { tot += invRemain(iv); });
+    return sel.length + ' أوردر · إجمالي التحصيل ' + fmt(r2(tot)) + ' ج.م';
+  }
+  function manifestHtml() {
+    var m = state.mf || (state.mf = { co: '', td: false, off: {} }), rows = mfRows(), cos = {};
+    mfEligible().forEach(function (iv) { cos[String(iv.shipco).trim()] = 1; });
+    var coList = Object.keys(cos).sort();
+    if (m.co && !cos[m.co]) m.co = '';
+    var hidden = arr(state.invoices).filter(function (iv) { var k = ostOf(iv); return isOrder(iv) && (k === 'new' || k === 'ready' || k === 'packed') && (!String(iv.shipco || '').trim() || isSelf(iv.shipco)); }).length;
+    return '<form id="mform" data-kind="manifest" novalidate><h2 id="mtitle">كشف تسليم لشركة الشحن</h2>' +
+      '<div class="field"><label for="mf-co">الشركة</label><select id="mf-co"><option value="">كل الشركات</option>' + coList.map(function (c) { return '<option value="' + esc(c) + '"' + (m.co === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
+      '<label class="chk" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="mf-td"' + (m.td ? ' checked' : '') + '> أوردرات موعد شحنها النهاردة أو قبل كده بس</label>' +
+      (rows.length ? '<ul class="list">' + rows.map(function (iv) {
+        var ph = mfPhone(iv);
+        return '<li class="mrow"><label style="display:flex;gap:8px;align-items:flex-start;min-width:0"><input type="checkbox" class="mf-ck" data-id="' + iv.id + '"' + (m.off[iv.id] ? '' : ' checked') + ' style="margin-top:4px"><div style="min-width:0"><b><bdi>' + invNo(iv.no) + '</bdi> · ' + esc(custNameOf(iv) || 'عميل نقدي') + '</b><div class="meta">' + (ph ? '<bdi dir="ltr">' + esc(ph) + '</bdi> · ' : '') + (iv.addr ? esc(iv.addr) : '<b class="bad">بدون عنوان</b>') + (m.co ? '' : ' · ' + esc(iv.shipco)) + '</div></div></label><div class="amt">' + money(r2(invRemain(iv))) + '</div></li>';
+      }).join('') + '</ul>' : '<p class="meta">مفيش أوردرات جاهزة للتسليم بالاختيار ده.</p>') +
+      (hidden ? '<p class="meta">' + hidden + ' أوردر مش ظاهرين لأنهم من غير شركة شحن أو توصيل بنفسك.</p>' : '') +
+      '<p class="meta" id="mf-sum"><b>' + esc(mfSumTxt()) + '</b></p>' +
+      '<div class="btnrow"><button type="button" class="btn sm" data-act="mf-pdf">PDF</button><button type="button" class="btn sm" data-act="mf-xlsx">Excel</button></div>' +
+      '<div id="mf-conf" hidden class="panel" style="margin-top:10px"><p id="mf-conft" style="margin:0 0 8px"></p><div class="btnrow"><button type="button" class="btn primary" data-act="mf-go" id="mf-gob">تأكيد التسليم</button><button type="button" class="btn" data-act="mf-no">لا</button></div></div>' +
+      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="button" class="btn primary" data-act="mf-ship">سلّمت الكل للشركة</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  function mfDs() {
+    var sel = mfSel(); if (!sel.length) { toast('اختار أوردر واحد على الأقل.'); return null; }
+    var by = {}, T = 0; sel.forEach(function (iv) { var c = String(iv.shipco).trim(); (by[c] = by[c] || []).push(iv); });
+    var secs = Object.keys(by).sort().map(function (c) {
+      var t = 0, rows = by[c].map(function (iv) { var r = r2(invRemain(iv)); t += r; return [invNo(iv.no), custNameOf(iv) || 'عميل نقدي', mfPhone(iv), iv.addr || '', r, iv.waybill || '']; });
+      T += t;
+      return { title: c + ' · ' + rows.length + ' أوردر', cols: [{ h: 'الفاتورة', w: 8 }, { h: 'العميل', w: 16 }, { h: 'الموبايل', w: 13 }, { h: 'العنوان', w: 30 }, { h: 'مبلغ التحصيل', w: 11, n: 1 }, { h: 'رقم البوليصة', w: 13 }], rows: rows, totals: ['', '', '', 'الإجمالي', r2(t), ''] };
+    });
+    return mkDs({ title: 'كشف تسليم لشركة الشحن', file: 'كشف تسليم - ' + (state.mf.co || 'كل الشركات') + ' - ' + today(), sheet: 'التسليم', sub: showDate(today()) + ' · ' + sel.length + ' أوردر · إجمالي التحصيل ' + fmt(r2(T)) + ' ج.م · توقيع المندوب: ____________', sections: secs });
+  }
+  function mfRefresh() { $('#sheet').innerHTML = manifestHtml(); }
+  async function mfGo() {
+    var sel = mfSel(); if (!sel.length) return;
+    var b = $('#mf-gob'); if (b) b.disabled = true;
+    var done = 0;
+    try {
+      for (var i = 0; i < sel.length; i++) {
+        var iv = state.invoices[sel[i].id]; if (!iv) continue;
+        var co = String(iv.shipco).trim(), cf0 = shipCfg(co), fee = Number(iv.ship) || 0;
+        if (cf0 && fee > 0) await put('money', iv.id + '_ship', { kind: 'expense', amount: r2(fee), category: 'شحن - تم التسليم', note: 'أوردر فاتورة ' + invNo(iv.no) + ' · ' + co + ' · مدفوع مقدم', ordId: iv.id, ordfee: true, upfront: true, atHandover: true, method: cf0.method || 'cash', shipco: co, date: today(), ts: Date.now() });
+        await ordUpdate(iv, { ost: 'shipped', shipco: co, waybill: iv.waybill || '', ship: r2(fee), shippedDate: today() });
+        done++;
+      }
+      state.mf.off = {}; closeModal(); render(); toast('اتسجّل تسليم ' + done + ' أوردر للشركة.');
+    } catch (e) { fail(e); if (done) { toast('اتسلّم ' + done + ' من ' + sel.length + ' بس. راجع الأوردرات.'); } var b2 = $('#mf-gob'); if (b2) b2.disabled = false; }
+  }
   function sdateBadge(iv) {
     var k = ostOf(iv); if (!iv.sdate || k === 'shipped' || k === 'delivered' || k === 'returned') return '';
     var t = today(), tm = new Date(Date.now() + 86400000), tmr = tm.getFullYear() + '-' + String(tm.getMonth() + 1).padStart(2, '0') + '-' + String(tm.getDate()).padStart(2, '0');
@@ -1491,7 +1564,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
           '<div class="amt">' + lbl + '</div><div class="rowact">' + (Math.abs(a.net) > 0.004 ? '<button type="button" class="btn sm primary" data-act="ord-settle" data-co="' + esc(a.name) + '">تسوية</button>' : '') + '<button type="button" class="btn sm" data-act="ord-cocfg" data-co="' + esc(a.name) + '">دفع الشحن</button></div></li>';
       }).join('') + '</ul></section>';
     }
-    h += '<section class="panel" aria-labelledby="h-od"><div class="head"><h2 id="h-od">الأوردرات</h2></div>' +
+    h += '<section class="panel" aria-labelledby="h-od"><div class="head"><h2 id="h-od">الأوردرات</h2><button type="button" class="btn sm" data-act="manifest-open">كشف تسليم للشركة</button></div>' +
       '<input type="search" id="oq" aria-label="بحث في الأوردرات" placeholder="ابحث برقم الفاتورة أو اسم العميل أو البوليصة" autocomplete="off" value="' + esc(state.ordq) + '" style="margin-top:12px">' +
       '<div class="chips" style="margin-top:12px">' + [['active', 'شغّالة', act.length], ['delivered', 'خلصت', dn.length], ['all', 'الكل', all.length]].map(function (c) {
         return '<button type="button" class="chip solid" data-act="ord-filter" data-v="' + c[0] + '" aria-pressed="' + (f === c[0]) + '">' + c[1] + ' (<bdi>' + c[2] + '</bdi>)</button>';
@@ -3297,7 +3370,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v66 · موعد الشحن ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v67 · كشف التسليم ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -4806,6 +4879,17 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'refund-cust': function (b) { if (state.customers[b.dataset.id]) openModal(refundModalHtml(b.dataset.id), 'refund'); },
     'inv-pdf': function (b) { invoicePdf(b.dataset.id); },
     'inv-share': function (b) { invoiceShare(b.dataset.id); },
+    'manifest-open': function () { if (!state.mf) state.mf = { co: '', td: false, off: {} }; state.mf.off = {}; openModal(manifestHtml(), 'manifest'); },
+    'mf-pdf': function () { var ds = mfDs(); if (ds) exportPdfTable(ds); },
+    'mf-xlsx': function () { var ds = mfDs(); if (!ds) return; if (!state.downloads) { toast('حفظ الملفات مش متاح هنا.'); return; } exportXlsx(ds); },
+    'mf-ship': function () {
+      var sel = mfSel(); if (!sel.length) { toast('اختار أوردر واحد على الأقل.'); return; }
+      var cos = {}; sel.forEach(function (iv) { cos[String(iv.shipco).trim()] = 1; });
+      $('#mf-conft').textContent = 'هتسجّل تسليم ' + sel.length + ' أوردر لـ ' + Object.keys(cos).join('، ') + '. لو الشركة بتتدفع مقدم هيتسجّل مصروف الشحن لكل أوردر.';
+      $('#mf-conf').hidden = false;
+    },
+    'mf-no': function () { $('#mf-conf').hidden = true; },
+    'mf-go': function () { mfGo(); },
     'price-step': function (b) {
       var k = Number(b.dataset.i), e = $('#l-price-' + k); if (!e) return;
       var p = optNum(e.value); if (isNaN(p)) p = 0;
@@ -4955,6 +5039,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (t.name === 'kind' && state.modal === 'money') $('#kbox').innerHTML = kindFieldsHtml(t.value);
+    else if (t.id === 'mf-co') { state.mf.co = t.value; state.mf.off = {}; mfRefresh(); }
+    else if (t.id === 'mf-td') { state.mf.td = t.checked; state.mf.off = {}; mfRefresh(); }
+    else if (t.classList && t.classList.contains('mf-ck')) { if (t.checked) delete state.mf.off[t.dataset.id]; else state.mf.off[t.dataset.id] = 1; $('#mf-sum').innerHTML = '<b>' + esc(mfSumTxt()) + '</b>'; $('#mf-conf').hidden = true; }
     else if (t.id === 'sh-co') { state.shco = t.value; render(); }
     else if (t.id === 'g-item') { state.gitem = t.value; render(); }
     else if (t.id === 'sh-from') { state.shfrom = t.value; render(); }
