@@ -1401,7 +1401,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var total = r2(gross - (iv.discount || 0));
     w.push(['money', iv.id + '_inc', { kind: 'income', amount: total, category: 'مبيعات', note: tag + who, date: iv.date, invoiceId: iv.id, sample: !!iv.sample, ts: Date.now() }]);
     w.push(['money', iv.id + '_cogs', { kind: 'expense', amount: cogs, category: 'تكلفة البضاعة المباعة', cogs: true, note: tag + who, date: iv.date, invoiceId: iv.id, sample: !!iv.sample, ts: Date.now() }]);
-    w.push(['invoices', iv.id, Object.assign({ pm: 1, osn: iv.osn || 0, ship: iv.ship || 0, shipco: iv.shipco || '', no: iv.no, date: iv.date, customerId: iv.custId || '', cname: iv.cname || '', lines: iv.lines, discount: iv.discount || 0, gross: gross, total: total, cogs: cogs, note: iv.note || '', sample: !!iv.sample, ts: iv.ts || Date.now() }, pickOrd(iv.ordx))]);
+    w.push(['invoices', iv.id, Object.assign({ pm: 1, osn: iv.osn || 0, ship: iv.ship || 0, shipco: iv.shipco || '', no: iv.no, date: iv.date, customerId: iv.custId || '', cname: iv.cname || '', lines: iv.lines, discount: iv.discount || 0, gross: gross, total: total, cogs: cogs, note: iv.note || '', addr: iv.addr || '', sample: !!iv.sample, ts: iv.ts || Date.now() }, pickOrd(iv.ordx))]);
     return w;
   }
 
@@ -1950,7 +1950,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
           '<div class="amt"' + (canc ? ' style="text-decoration:line-through;color:var(--muted)"' : '') + '>' + money(iv.total || 0) + '</div>' +
           '<div class="meta"><bdi>' + showDate(iv.date) + '</bdi> · ' + esc(names) + ' · <bdi>' + fmt(q) + '</bdi> قطعة' + (iv.shipco || iv.ship ? ' · شحن' + (iv.shipco ? ' ' + esc(iv.shipco) : '') + (iv.ship ? ' <bdi>' + fmt(iv.ship) + '</bdi>' : '') : '') + (canc ? ' · السبب: ' + esc(iv.cancelReason || '') : (rem > 0.004 ? ' · المطلوب تحصيله <b class="bad"><bdi>' + fmt(rem) + '</bdi></b>' : '')) + '</div>' +
           '<div class="rowact"><button type="button" class="btn sm" data-act="open-inv" data-id="' + iv.id + '">' + (canc ? 'عرض' : 'فتح وتعديل') + '</button>' +
-           (!canc && isOrder(iv) ? '<button type="button" class="btn sm" data-act="to-ord" data-id="' + iv.id + '">الأوردر</button>' : '') + (!canc && state.downloads ? '<button type="button" class="btn sm" data-act="inv-pdf" data-id="' + iv.id + '">PDF</button>' : '') +
+           (!canc && isOrder(iv) ? '<button type="button" class="btn sm" data-act="to-ord" data-id="' + iv.id + '">الأوردر</button>' : '') + (!canc ? '<button type="button" class="btn sm" data-act="inv-share" data-id="' + iv.id + '">مشاركة</button>' : '') +
           (!canc && rem > 0.004 ? '<button type="button" class="btn sm primary" data-act="pay-inv" data-id="' + iv.id + '">تحصيل عند الاستلام</button>' : '') + '</div></li>';
       }).join('') + '</ul>';
     }
@@ -2118,10 +2118,10 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function newInvDraft(iv, cname) {
     if (iv) {
       var c = state.customers[iv.customerId];
-      return { id: iv.id, no: iv.no, date: iv.date, cname: c ? c.name : (iv.cname || ''), phone: c ? (c.phone || '') : '', discount: String(iv.discount || ''), note: iv.note || '', ship: iv.ship ? String(iv.ship) : '', shipco: iv.shipco || '', osn: iv.osn || 0,
+      return { id: iv.id, no: iv.no, date: iv.date, cname: c ? c.name : (iv.cname || ''), phone: c ? (c.phone || '') : '', discount: String(iv.discount || ''), note: iv.note || '', addr: iv.addr || '', ship: iv.ship ? String(iv.ship) : '', shipco: iv.shipco || '', osn: iv.osn || 0,
         dm: dmOf(iv), lines: (iv.lines || []).map(function (l) { return { itemId: l.itemId, color: l.color, size: l.size, qty: String(l.qty), price: String(l.price) }; }) };
     }
-    return { id: '', no: nextInvNo(), date: today(), cname: cname || '', phone: '', discount: '', note: '', ship: '', shipco: '', dm: 'store', osn: nextOsn(), paid: '', credit: '', method: 'cash', lines: [blankLine()] };
+    return { id: '', no: nextInvNo(), date: today(), cname: cname || '', phone: '', discount: '', note: '', addr: '', ship: '', shipco: '', dm: 'store', osn: nextOsn(), paid: '', credit: '', method: 'cash', lines: [blankLine()] };
   }
   function lineCost(d, l, it) {
     var o = d.id && state.invoices[d.id];
@@ -2225,6 +2225,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ($('#v-shipbox')) $('#v-shipbox').hidden = m === 'store';
     if ($('#v-shipco-f')) $('#v-shipco-f').hidden = m !== 'ship';
     if ($('#v-dmnote')) $('#v-dmnote').hidden = m === 'store';
+    if ($('#v-addr-f')) $('#v-addr-f').hidden = m === 'store';
     if ($('#v-shiplbl')) $('#v-shiplbl').textContent = m === 'self' ? 'مصاريف المواصلات (ج.م)' : 'مبلغ الشحن (ج.م)';
   }
   function shipNames() { var u = {}; arr(state.invoices).forEach(function (i) { if (i.shipco) u[i.shipco] = 1; }); return Object.keys(u).sort(); }
@@ -2359,7 +2360,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
     showWaSheet(copied, opened);
   }
   function waText(iv) {
-    var L = ['*مخاوير الزين* · فاتورة ' + invNo(iv.no), 'التاريخ: ' + showDate(iv.date), ''];
+    var L = ['*مخاوير الزين* · فاتورة ' + invNo(iv.no), 'التاريخ: ' + showDate(iv.date)];
+    if (iv.addr) L.push('العنوان: ' + iv.addr);
+    L.push('');
     (iv.lines || []).forEach(function (l, k) {
       var it = state.items[l.itemId], rq = retQtyOf(iv, k);
       L.push('• ' + (it ? it.name : 'صنف') + ' (' + vlabel(l.color, l.size) + ') × ' + fmt(l.qty) + ' = ' + fmt(r2(l.qty * l.price)) + (rq > 0 ? ' ↩ مرتجع ' + fmt(rq) : ''));
@@ -2373,6 +2376,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     L.push('المدفوع: ' + fmt(invPaid(iv)));
     var rem = invRemain(iv); L.push(rem > 0.004 ? 'المطلوب: ' + fmt(rem) + ' ج.م' : 'الحساب خالص ✅');
     L.push('', 'شكرًا لتعاملكم مع مخاوير الزين');
+    var sl = socList(); if (sl.length) { L.push('', 'تابعونا:'); sl.forEach(function (x) { L.push(x[0] + ': ' + x[1]); }); }
     return L.join('\n');
   }
   function retQtyOf(iv, k) { var q = 0; if (iv && iv.ret) (iv.ret.lines || []).forEach(function (x) { if (x.k === k) q += x.qty; }); return q; }
@@ -2397,6 +2401,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<div class="field"><label for="v-dm">طريقة الاستلام</label><select id="v-dm"><option value="store"' + (d.dm === 'store' ? ' selected' : '') + '>من المحل (من غير شحن)</option><option value="ship"' + (d.dm === 'ship' ? ' selected' : '') + '>شحن بشركة</option><option value="self"' + (d.dm === 'self' ? ' selected' : '') + '>توصيل بنفسي</option></select></div>' +
       '<div class="row2" id="v-shipbox"' + (d.dm === 'store' ? ' hidden' : '') + '><div class="field" id="v-shipco-f"' + (d.dm === 'self' ? ' hidden' : '') + '><label for="v-shipco">شركة الشحن</label><input id="v-shipco" list="v-shiplist" value="' + esc(d.dm === 'self' ? '' : d.shipco) + '" autocomplete="off"><datalist id="v-shiplist">' + shipNames().filter(function (n) { return n !== SELF; }).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>' +
       '<div class="field"><label for="v-ship" id="v-shiplbl">' + (d.dm === 'self' ? 'مصاريف المواصلات (ج.م)' : 'مبلغ الشحن (ج.م)') + '</label><input id="v-ship" inputmode="decimal" placeholder="0" value="' + esc(d.ship) + '" autocomplete="off"></div></div>' +
+      '<div class="field" id="v-addr-f"' + (d.dm === 'store' ? ' hidden' : '') + '><label for="v-addr">عنوان العميل (إجباري)</label><input id="v-addr" value="' + esc(d.addr || '') + '" placeholder="المحافظة - المنطقة - الشارع - رقم العمارة والدور" autocomplete="off"></div>' +
       '<p class="meta" id="v-dmnote" style="margin-top:-6px"' + (d.dm === 'store' ? ' hidden' : '') + '>الأوردر بيظهر في تاب «الأوردرات» تلقائي، ومن هناك بتتابع مراحله لحد التسليم.</p>' +
       (add ? '<div class="row2"><div class="field"><label for="v-paid">مقدم التحصيل (ج.م)</label><input id="v-paid" inputmode="decimal" placeholder="0" value="' + esc(d.paid) + '" autocomplete="off"></div>' + methodSel('v-pm', d.method, 'اتحصّل في') + '</div>' +
         '<div><button type="button" class="btn sm" data-act="pay-full">تحصيل الصافي كامل</button></div>' +
@@ -2414,12 +2419,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<p class="hint" style="margin-top:-4px">' + (add ? 'بمجرد الحفظ: الصافي بيتسجل في الإيرادات، والقطع بتتخصم من المخزون، وتكلفتها بتتسجل في المصروفات تحت "تكلفة البضاعة المباعة".' : 'أي تعديل بيتحدّث تلقائي في الإيرادات والمخزون والمصروفات.') + '</p>' +
       '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">حفظ الفاتورة</button>' +
       '<button type="button" class="btn" data-act="close">إلغاء</button>' +
-      (add ? '' : (state.downloads ? '<button type="button" class="btn" data-act="inv-pdf" data-id="' + d.id + '">PDF</button>' : '') + '<button type="button" class="btn" data-act="inv-waimg" data-id="' + d.id + '">واتساب</button>' + '<button type="button" class="btn danger" data-act="inv-cancel" data-id="' + d.id + '">إلغاء الفاتورة</button>') + '</div></form>';
+      (add ? '' : '<button type="button" class="btn" data-act="inv-share" data-id="' + d.id + '">مشاركة</button>' + '<button type="button" class="btn" data-act="inv-waimg" data-id="' + d.id + '">واتساب</button>' + '<button type="button" class="btn danger" data-act="inv-cancel" data-id="' + d.id + '">إلغاء الفاتورة</button>') + '</div></form>';
   }
 
   function syncInv() {
     var d = state.invdraft; if (!d || !$('#v-date')) return;
-    d.date = $('#v-date').value; d.cname = $('#v-cname').value; d.phone = $('#v-phone').value; d.discount = $('#v-disc').value; d.note = $('#v-note').value;
+    d.date = $('#v-date').value; d.cname = $('#v-cname').value; d.phone = $('#v-phone').value; d.discount = $('#v-disc').value; d.note = $('#v-note').value; if ($('#v-addr')) d.addr = $('#v-addr').value;
     if ($('#v-paid')) d.paid = $('#v-paid').value;
     if ($('#v-pm')) d.method = $('#v-pm').value;
     if ($('#v-ship')) d.ship = $('#v-ship').value;
@@ -2541,6 +2546,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (disc > gross + 1e-9) return err('الخصم أكبر من إجمالي الأصناف.', 'v-disc');
     if (d.dm === 'store') { d.ship = ''; d.shipco = ''; } else if (d.dm === 'self') d.shipco = SELF;
     else if (d.dm === 'ship' && (!String(d.shipco || '').trim() || isSelf(d.shipco))) return err('اكتب اسم شركة الشحن.', 'v-shipco');
+    var addr = String(d.addr || '').trim();
+    if (d.dm === 'store') addr = ''; else if (!addr && (!old || !ordDone(old))) return err('اكتب عنوان العميل.', 'v-addr');
     var shipV = String(d.ship || '').trim() === '' ? 0 : optNum(d.ship);
     if (isNaN(shipV) || shipV < 0) return err('مبلغ الشحن لازم يكون رقم.', 'v-ship');
     var net = r2(gross - disc), paidNew = 0, creditNew = 0, cn0 = d.cname.trim();
@@ -2571,7 +2578,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
         ops.push(function () { return put('customers', custId, nc); });
       }
     }
-    var iv = { id: id || uid(), no: old ? old.no : nextInvNo(), date: d.date, custId: custId, cname: cname, lines: lines, discount: disc, note: d.note.trim(), ship: r2(shipV), shipco: String(d.shipco || '').trim(), osn: old ? (old.osn || nextOsn()) : nextOsn(), sample: !!(old && old.sample), ordx: old, ts: old ? old.ts : Date.now() };
+    var iv = { id: id || uid(), no: old ? old.no : nextInvNo(), date: d.date, custId: custId, cname: cname, lines: lines, discount: disc, note: d.note.trim(), addr: addr, ship: r2(shipV), shipco: String(d.shipco || '').trim(), osn: old ? (old.osn || nextOsn()) : nextOsn(), sample: !!(old && old.sample), ordx: old, ts: old ? old.ts : Date.now() };
     var writes = invoiceWrites(iv), keep = {};
     writes.forEach(function (w) { keep[w[1]] = true; });
     var invDoc = writes.filter(function (w) { return w[0] === 'invoices'; })[0];
@@ -3106,7 +3113,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return '<div dir="rtl" lang="ar" style="width:380px;box-sizing:border-box;background:#fdf9f1;color:' + BR + ';font-family:\'IBM Plex Sans Arabic\',Tahoma,sans-serif;font-size:14px;line-height:1.65">' +
       '<div style="background:' + G + ';text-align:center;padding:26px 24px 18px"><div style="font-family:\'Readex Pro\',\'IBM Plex Sans Arabic\',sans-serif;font-size:32px;font-weight:700;line-height:1.4">مخاوير الزين</div>' +
       '<div style="display:inline-block;margin-top:4px;background:#fdf9f1;color:' + GT + ';border-radius:999px;padding:0 16px;font-size:13px;font-weight:700">فاتورة بيع ' + invNo(iv.no) + '</div></div><div style="height:3px;background:' + GD + '"></div>' +
-      '<div style="padding:18px 24px 22px">' + row('التاريخ', showDate(iv.date)) + row('العميل', esc(custNameOf(iv) || 'عميل نقدي')) + (cu && cu.phone ? row('الموبايل', esc(cu.phone)) : '') +
+      '<div style="padding:18px 24px 22px">' + row('التاريخ', showDate(iv.date)) + row('العميل', esc(custNameOf(iv) || 'عميل نقدي')) + (cu && cu.phone ? row('الموبايل', esc(cu.phone)) : '') + (iv.addr ? row('العنوان', esc(iv.addr)) : '') +
       (iv.waybill ? row('البوليصة', esc(iv.waybill)) : '') +
       '<div style="border-top:2px dashed ' + GD + ';margin:12px 0 8px"></div>' +
       '<div style="display:flex;justify-content:space-between;font-size:12px;color:' + GT + ';font-weight:700"><span style="flex:1">الصنف</span><span style="width:34px;text-align:center">كمية</span><span style="width:64px;text-align:left">الإجمالي</span></div>' + rows +
@@ -3114,7 +3121,83 @@ form { display: flex; flex-direction: column; gap: 14px; }
       tl('إجمالي الأصناف', fmt(r2(iv.gross || 0))) + (iv.discount > 0 ? tl('الخصم', '− ' + fmt(iv.discount)) : '') + tl('الصافي', fmt(iv.total || 0) + ' ج.م', true) + (retValue(iv) > 0.004 ? tl('مرتجع', '− ' + fmt(r2(retValue(iv)))) : '') + tl('المدفوع', fmt(paid)) +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;background:' + BOX + ';color:#ffffff;border-radius:12px;padding:10px 14px"><span style="font-weight:700;color:#ffffff">' + (rem > 0.004 ? 'المطلوب' : 'الفاتورة مسدّدة') + '</span><span style="font-family:\'Readex Pro\',sans-serif;font-size:22px;font-weight:700;color:#ffffff">' + (rem > 0.004 ? fmt(rem) + ' ج.م' : '✓') + '</span></div>' +
       (iv.note ? '<div style="margin-top:12px;font-size:13px"><span style="color:' + MU + '">ملاحظات:</span> ' + esc(iv.note) + '</div>' : '') +
+      socHtml(iv, MU, GT, GD, TINT) +
       '<div style="margin-top:18px;text-align:center;font-size:13px;color:' + MU + '">شكراً لتعاملكم مع مخاوير الزين</div></div></div>';
+  }
+
+  /* social links + invoice share */
+  var SOC = [['fb', 'فيسبوك'], ['ig', 'انستجرام'], ['tt', 'تيك توك']];
+  function socialCfg() { var x = (state.settings || {}).social; return x && x.kind === 'social' ? x : {}; }
+  function socUrl(v) { v = String(v || '').trim(); if (!v) return ''; return /^https?:\/\//i.test(v) ? v : 'https://' + v.replace(/^\/+/, ''); }
+  function socShort(u) { return u.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''); }
+  function socList() { var c = socialCfg(); return SOC.map(function (p) { var u = socUrl(c[p[0]]); return u ? [p[1], u] : null; }).filter(Boolean); }
+  function socHtml(iv, MU, GT, GD, TINT) {
+    var l = socList(); if (!l.length) return '';
+    return '<div style="margin-top:16px;border-top:2px dashed ' + GD + ';padding-top:10px"><div style="text-align:center;font-size:13px;color:' + MU + ';margin-bottom:4px">تابعونا على صفحاتنا</div>' +
+      l.map(function (x) { return '<a href="' + esc(x[1]) + '" data-u="' + esc(x[1]) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 10px;margin-top:4px;background:' + TINT + ';border-radius:8px;color:' + GT + ';text-decoration:none;font-size:13px"><b>' + x[0] + '</b><span dir="ltr" style="font-size:11px;overflow-wrap:anywhere">' + esc(socShort(x[1])) + '</span></a>'; }).join('') + '</div>';
+  }
+  function socialHtml() {
+    var c = socialCfg();
+    return '<form id="mform" data-kind="social" novalidate><h2 id="mtitle">روابط صفحات المحل</h2>' +
+      '<p class="meta">بتظهر في آخر الفاتورة (PDF والصورة ورسالة الواتساب). سيب الخانة فاضية لو مش عاوز الصفحة دي تظهر.</p>' +
+      SOC.map(function (p) { return '<div class="field"><label for="so-' + p[0] + '">' + p[1] + '</label><input id="so-' + p[0] + '" dir="ltr" inputmode="url" placeholder="https://" value="' + esc(c[p[0]] || '') + '" autocomplete="off"></div>'; }).join('') +
+      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">حفظ</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  async function saveSocial() {
+    var o = { kind: 'social', ts: Date.now() };
+    SOC.forEach(function (p) { o[p[0]] = socUrl($('#so-' + p[0]).value); });
+    state.saving = true; $('#f-save').disabled = true;
+    try { await put('settings', 'social', o); closeModal(); render(); toast('اتحفظت روابط الصفحات.'); }
+    catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
+  }
+  async function invoiceFiles(iv) {
+    if (!window.html2canvas || !(window.jspdf && window.jspdf.jsPDF)) throw new Error('lib');
+    var box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-10000px;top:0;width:380px;background:#fdf9f1;z-index:-1';
+    box.innerHTML = invoicePdfHtml(iv); document.body.appendChild(box);
+    try {
+      if (document.fonts && document.fonts.load) { try { await Promise.all([document.fonts.load('400 14px "IBM Plex Sans Arabic"'), document.fonts.load('700 14px "IBM Plex Sans Arabic"'), document.fonts.load('700 32px "Readex Pro"')]); } catch (e) {} }
+      await Promise.all(Array.prototype.map.call(box.querySelectorAll('img'), function (im) { return im.decode ? im.decode().catch(function () {}) : null; }));
+      var root = box.firstElementChild, rr = root.getBoundingClientRect();
+      var links = Array.prototype.map.call(root.querySelectorAll('a[data-u]'), function (a) { var r = a.getBoundingClientRect(); return { u: a.getAttribute('data-u'), x: r.left - rr.left, y: r.top - rr.top, w: r.width, h: r.height }; });
+      var canvas = await window.html2canvas(root, { scale: 3, backgroundColor: '#fdf9f1', useCORS: true });
+      var pw = 100, ih = Math.max(60, canvas.height * pw / canvas.width), k = pw / rr.width;
+      var pdf = new window.jspdf.jsPDF({ unit: 'mm', format: [pw, ih], orientation: 'portrait' });
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.93), 'JPEG', 0, 0, pw, ih);
+      links.forEach(function (l) { try { pdf.link(l.x * k, l.y * k, l.w * k, l.h * k, { url: l.u }); } catch (e) {} });
+      var png = await new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error('blob')); }, 'image/png'); });
+      return { pdf: pdf.output('blob'), png: png, name: pdfName(iv).replace(/\.pdf$/, '') };
+    } finally { box.remove(); }
+  }
+  function closeShSheet() { var o = document.getElementById('shov'); if (o) o.remove(); state.shctx = null; }
+  function shBtns(on) {
+    var o = document.getElementById('shov'); if (!o) return;
+    Array.prototype.forEach.call(o.querySelectorAll('[data-k]'), function (b) { b.disabled = !on; });
+    var m = o.querySelector('#shmsg'); if (m) m.textContent = on ? 'اختار تبعتها إزاي أو تحمّلها:' : 'بجهّز الفاتورة…';
+  }
+  async function invoiceShare(id) {
+    var iv = state.invoices[id]; if (!iv) return;
+    closeShSheet(); state.shctx = { id: id };
+    var o = document.createElement('div'); o.id = 'shov'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-label', 'مشاركة الفاتورة');
+    o.style.cssText = 'position:fixed;inset:0;z-index:1000;background:rgba(20,16,10,.72);display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding:12px max(12px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px))';
+    var b = function (a, k, t, pri) { return '<button type="button" class="btn' + (pri ? ' primary' : '') + '" data-act="' + a + '" data-k="' + k + '" style="flex:1 1 45%" disabled>' + t + '</button>'; };
+    o.innerHTML = '<div style="width:100%;max-width:460px;background:#fdf9f1;border-radius:14px;padding:14px"><p style="margin:0 0 10px;font-weight:700">مشاركة فاتورة ' + invNo(iv.no) + '</p><p class="meta" id="shmsg" style="margin:0 0 10px">بجهّز الفاتورة…</p>' +
+      '<div style="display:flex;flex-wrap:wrap;gap:8px">' + b('sh-share', 'pdf', 'إرسال PDF', true) + b('sh-share', 'png', 'إرسال صورة', true) + b('sh-dl', 'pdf', 'تحميل PDF') + b('sh-dl', 'png', 'تحميل صورة') + '<button type="button" class="btn" data-act="sh-close" style="flex:1 1 100%">إغلاق</button></div></div>';
+    document.body.appendChild(o);
+    try {
+      var f = await invoiceFiles(iv);
+      if (state.shctx && state.shctx.id === id) { state.shctx.f = f; shBtns(true); }
+    } catch (e) { toast('تعذّر تجهيز الفاتورة. حدّث الصفحة وجرّب تاني.'); closeShSheet(); }
+  }
+  function shFile(k) { var c = state.shctx; if (!c || !c.f) return null; return { blob: k === 'pdf' ? c.f.pdf : c.f.png, name: c.f.name + (k === 'pdf' ? '.pdf' : '.png'), type: k === 'pdf' ? 'application/pdf' : 'image/png' }; }
+  function shShare(k) {
+    var x = shFile(k); if (!x) return;
+    var f = new File([x.blob], x.name, { type: x.type });
+    if (navigator.canShare && navigator.canShare({ files: [f] })) navigator.share({ files: [f] }).catch(function () {}); else toast('المشاركة مش متاحة هنا. استخدم التحميل.');
+  }
+  function shDl(k) {
+    var x = shFile(k); if (!x) return;
+    state.downloads.save({ filename: x.name, data: x.blob }).then(function () { toast('اتحفظ: ' + x.name); }, function () {});
   }
   function pdfName(iv) {
     var cu = iv.customerId && state.customers[iv.customerId];
@@ -3175,7 +3258,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v63 · صور ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v64 · مشاركة ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3204,9 +3287,10 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
     var f = $('#foot');
     f.innerHTML = '';
-    if (ready && !state.dbError && state.tab === 'summary' && (arr(state.items).length || arr(state.money).length) && !arr(state.items).some(function (i) { return i.sample; })) {
-      f.innerHTML = '<span>الأرقام بالجنيه المصري.</span>' +
-        '<button type="button" class="btn sm ghost" data-act="clear-ask">مسح كل البيانات</button>';
+    if (ready && !state.dbError && state.tab === 'summary') {
+      var fh = '';
+      if ((arr(state.items).length || arr(state.money).length) && !arr(state.items).some(function (i) { return i.sample; })) fh = '<span>الأرقام بالجنيه المصري.</span><button type="button" class="btn sm ghost" data-act="clear-ask">مسح كل البيانات</button>';
+      f.innerHTML = fh + '<button type="button" class="btn sm ghost" data-act="social-edit">روابط صفحات المحل</button>';
     }
   }
 
@@ -4677,6 +4761,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
     },
     'refund-cust': function (b) { if (state.customers[b.dataset.id]) openModal(refundModalHtml(b.dataset.id), 'refund'); },
     'inv-pdf': function (b) { invoicePdf(b.dataset.id); },
+    'inv-share': function (b) { invoiceShare(b.dataset.id); },
+    'sh-share': function (b) { shShare(b.dataset.k); },
+    'sh-dl': function (b) { shDl(b.dataset.k); },
+    'sh-close': function () { closeShSheet(); },
+    'social-edit': function () { openModal(socialHtml(), 'social'); },
     'pdf-save': function () { savePdfNow(); },
     'pdf-close': function () { closePdfView(); },
     'pay-inv': function (b) { var iv = state.invoices[b.dataset.id]; if (iv) openModal(payModalHtml({ invoiceId: iv.id }), 'pay'); },
@@ -4785,7 +4874,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ({ invoice: 'حفظ الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k] && offBlock({ invoice: 'الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k])) return;
     if (k === 'move' && ev.target.dataset.type !== 'in' && offBlock('حركات المخزون غير الوارد (صادر وجرد وهدايا)')) return;
     if (k === 'xchg') { if (!offBlock('الاستبدال مع المورد')) saveXchg(ev.target); return; }
-    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else if (k === 'invcount') saveInvCount(); else if (k === 'trcount') saveTrCount(); else if (k === 'yclose') saveClose(); else saveMoney(ev.target);
+    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else if (k === 'invcount') saveInvCount(); else if (k === 'trcount') saveTrCount(); else if (k === 'yclose') saveClose(); else if (k === 'social') saveSocial(); else saveMoney(ev.target);
   });
   document.addEventListener('input', function (ev) {
     var t = ev.target;
