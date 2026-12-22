@@ -281,6 +281,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .ltot { font-family: var(--font-display); font-weight: 600; font-variant-numeric: tabular-nums; }
 .lineitem { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 10px; background: var(--bg); min-width: 0; }
 .lineitem select, .lineitem input { background: var(--surface); }
+.lineitem.alt0 { background: #f8f1df; border-color: #dcc79a; }
+.lineitem.alt1 { background: #e8efe2; border-color: #b9cba8; }
+.lineno { font-size: 12px; font-weight: 700; color: var(--muted); }
 
 #sa-login{position:fixed;inset:0;z-index:999;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
 #sa-login .box{width:100%;max-width:380px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:24px;display:grid;gap:14px}
@@ -1401,7 +1404,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var total = r2(gross - (iv.discount || 0));
     w.push(['money', iv.id + '_inc', { kind: 'income', amount: total, category: 'مبيعات', note: tag + who, date: iv.date, invoiceId: iv.id, sample: !!iv.sample, ts: Date.now() }]);
     w.push(['money', iv.id + '_cogs', { kind: 'expense', amount: cogs, category: 'تكلفة البضاعة المباعة', cogs: true, note: tag + who, date: iv.date, invoiceId: iv.id, sample: !!iv.sample, ts: Date.now() }]);
-    w.push(['invoices', iv.id, Object.assign({ pm: 1, osn: iv.osn || 0, ship: iv.ship || 0, shipco: iv.shipco || '', no: iv.no, date: iv.date, customerId: iv.custId || '', cname: iv.cname || '', lines: iv.lines, discount: iv.discount || 0, gross: gross, total: total, cogs: cogs, note: iv.note || '', addr: iv.addr || '', sample: !!iv.sample, ts: iv.ts || Date.now() }, pickOrd(iv.ordx))]);
+    w.push(['invoices', iv.id, Object.assign({ pm: 1, osn: iv.osn || 0, ship: iv.ship || 0, shipco: iv.shipco || '', no: iv.no, date: iv.date, customerId: iv.custId || '', cname: iv.cname || '', lines: iv.lines, discount: iv.discount || 0, gross: gross, total: total, cogs: cogs, note: iv.note || '', addr: iv.addr || '', sdate: iv.sdate || '', sample: !!iv.sample, ts: iv.ts || Date.now() }, pickOrd(iv.ordx))]);
     return w;
   }
 
@@ -1439,7 +1442,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var m = {};
     function g(n) { return m[n] || (m[n] = { name: n, held: 0, fees: 0, rcv: 0, paid: 0, transit: 0 }); }
     arr(state.payments).forEach(function (p) { if (p.method === 'ship' && p.shipco) g(p.shipco).held += Number(p.amount) || 0; });
-    arr(state.money).forEach(function (x) { if (x.ordfee && x.credit && x.shipco) g(x.shipco).fees += Number(x.amount) || 0; });
+    arr(state.money).forEach(function (x) { if (((x.ordfee && x.credit) || x.colfee) && x.shipco) g(x.shipco).fees += Number(x.amount) || 0; });
     arr(state.settings || {}).forEach(function (x) { if (x.kind === 'shipco' && x.upfront && x.name) g(x.name); });
     arr(state.tmoves).forEach(function (x) { if (x.settle && x.shipco) { if ((x.kind || 'in') === 'in') g(x.shipco).rcv += Number(x.amount) || 0; else g(x.shipco).paid += Number(x.amount) || 0; } });
     arr(state.invoices).forEach(function (iv) {
@@ -1447,6 +1450,14 @@ form { display: flex; flex-direction: column; gap: 14px; }
       if (isOrder(iv) && n && n !== SELF && ostOf(iv) === 'shipped') g(n).transit++;
     });
     return Object.keys(m).sort().map(function (k) { var a = m[k]; a.net = r2(a.held - a.fees - a.rcv + a.paid); a.up = shipCfg(a.name); return a; });
+  }
+  function sdateBadge(iv) {
+    var k = ostOf(iv); if (!iv.sdate || k === 'shipped' || k === 'delivered' || k === 'returned') return '';
+    var t = today(), tm = new Date(Date.now() + 86400000), tmr = tm.getFullYear() + '-' + String(tm.getMonth() + 1).padStart(2, '0') + '-' + String(tm.getDate()).padStart(2, '0');
+    if (iv.sdate < t) return ' ' + pill('out', 'متأخر · كان مطلوب شحنه ' + showDate(iv.sdate));
+    if (iv.sdate === t) return ' ' + pill('low', 'شحن النهاردة');
+    if (iv.sdate === tmr) return ' ' + pill('low', 'شحن بكرة');
+    return ' ' + pill('adj', 'شحن ' + showDate(iv.sdate));
   }
   function ordCardHtml(iv) {
     var k = ostOf(iv), idx = ostIdx(k), self = isSelf(iv.shipco), rem = invRemain(iv), r = retOf(iv), isRet = k === 'returned';
@@ -1464,7 +1475,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var refBtn = cr > 0.004 ? '<button type="button" class="btn sm" data-act="refund-cust" data-id="' + cu.id + '">رد فلوس للعميل (' + fmt(cr) + ')</button>' : '';
     return '<li class="invrow"><div><span class="invno"><bdi>' + invNo(iv.no) + '</bdi></span> · <b>' + esc(custNameOf(iv) || 'عميل نقدي') + '</b></div>' +
       '<div class="amt">' + money(iv.total || 0) + '</div>' + steps +
-      '<div class="meta" style="grid-column:1/-1"><bdi>' + showDate(iv.date) + '</bdi>' + (iv.shipco ? ' · ' + esc(iv.shipco) : '') + (iv.waybill ? ' · بوليصة <bdi dir="ltr">' + esc(iv.waybill) + '</bdi>' : '') +
+      '<div class="meta" style="grid-column:1/-1"><bdi>' + showDate(iv.date) + '</bdi>' + sdateBadge(iv) + (iv.shipco ? ' · ' + esc(iv.shipco) : '') + (iv.waybill ? ' · بوليصة <bdi dir="ltr">' + esc(iv.waybill) + '</bdi>' : '') +
       (iv.ship ? ' · شحن <bdi>' + fmt(iv.ship) + '</bdi>' : '') + (rem > 0.004 ? ' · المتبقي على العميل <b class="bad"><bdi>' + fmt(rem) + '</bdi></b>' : (k === 'delivered' || isRet ? '' : ' · مسدّد')) + '</div>' + retNote(iv) +
       '<div class="rowact">' + back + refBtn + '<button type="button" class="btn sm" data-act="open-inv" data-id="' + iv.id + '">الفاتورة</button>' + retBtn + rcvBtn +
       (nextLbl ? '<button type="button" class="btn sm primary" data-act="ord-next" data-id="' + iv.id + '">' + nextLbl + '</button>' : '') + '</div></li>';
@@ -1718,7 +1729,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return '<form id="mform" data-kind="ordsettle" novalidate><h2 id="mtitle">تسوية مع ' + esc(co) + '</h2>' +
       '<dl class="lines"><div class="line sm"><dt>تحصيلات معاها</dt><dd>' + money(r2(a.held)) + '</dd></div><div class="line sm"><dt>مصاريف الشحن</dt><dd>' + money(r2(a.fees)) + '</dd></div>' +
       '<div class="line total"><dt>' + (recv ? 'الشركة ليك' : 'عليك للشركة') + '</dt><dd class="' + (recv ? 'good' : 'bad') + '">' + money(Math.abs(a.net)) + '</dd></div></dl>' +
-      '<div class="field"><label for="s-amt">' + (recv ? 'المبلغ اللي استلمته (ج.م)' : 'المبلغ اللي سدّدته (ج.م)') + '</label><input id="s-amt" inputmode="decimal" value="' + Math.abs(a.net) + '" autocomplete="off"></div>' +
+      (recv ? '<div class="field"><label for="s-fee">رسوم تحصيل خصمتها الشركة (ج.م) · اختياري</label><input id="s-fee" inputmode="decimal" placeholder="0" autocomplete="off"><p class="meta">لو الشركة خصمت رسوم من الفلوس اللي حوّلتها، اكتبها هنا. المبلغ اللي استلمته بيتظبط لوحده.</p></div>' : '') +
+      '<div class="field"><label for="s-amt">' + (recv ? 'المبلغ اللي استلمته فعلًا (ج.م)' : 'المبلغ اللي سدّدته (ج.م)') + '</label><input id="s-amt" inputmode="decimal" value="' + Math.abs(a.net) + '" autocomplete="off"></div>' +
       methodSel('s-m', 'cash', recv ? 'استلمتها في' : 'سدّدتها من') +
       '<div class="field"><label for="s-date">التاريخ</label><input type="date" id="s-date" value="' + today() + '"></div>' +
       '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">تأكيد التسوية</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
@@ -1727,11 +1739,14 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var co = state.settleco, a = shipAccts().filter(function (x) { return x.name === co; })[0];
     if (!a || Math.abs(a.net) < 0.004) { closeModal(); return; }
     var amt = optNum($('#s-amt').value), date = $('#s-date').value || today(), recv = a.net > 0;
-    if (isNaN(amt) || amt <= 0) return err('اكتب المبلغ.', 's-amt');
-    if (amt > Math.abs(a.net) + 0.004) return err('المبلغ أكبر من الرصيد (' + fmt(Math.abs(a.net)) + ').', 's-amt');
+    var fee = recv && $('#s-fee') && String($('#s-fee').value).trim() !== '' ? optNum($('#s-fee').value) : 0;
+    if (isNaN(fee) || fee < 0) return err('رسوم التحصيل لازم تكون رقم.', 's-fee');
+    if (isNaN(amt) || amt < 0 || (amt <= 0 && !(fee > 0))) return err('اكتب المبلغ.', 's-amt');
+    if (amt + fee > Math.abs(a.net) + 0.004) return err('المبلغ مع الرسوم أكبر من الرصيد (' + fmt(Math.abs(a.net)) + ').', 's-amt');
     state.saving = true; $('#f-save').disabled = true;
     try {
-      await put('tmoves', uid(), { kind: recv ? 'in' : 'out', amount: r2(amt), method: $('#s-m').value, note: 'تسوية شركة الشحن ' + co, shipco: co, settle: true, date: date, ts: Date.now() });
+      if (fee > 0) { await put('money', 'cf_' + uid(), { kind: 'expense', amount: r2(fee), category: 'رسوم تحصيل شحن', note: 'رسوم تحصيل خصمتها ' + co, credit: true, colfee: true, shipco: co, date: date, ts: Date.now() }); await logAudit('ship-colfee', 'رسوم تحصيل ' + fmt(r2(fee)) + ' ج.م · ' + co, ''); }
+      if (amt > 0) await put('tmoves', uid(), { kind: recv ? 'in' : 'out', amount: r2(amt), method: $('#s-m').value, note: 'تسوية شركة الشحن ' + co, shipco: co, settle: true, date: date, ts: Date.now() });
       await logAudit('ship-settle', 'تسوية مع ' + co + ': ' + (recv ? 'استلام ' : 'سداد ') + fmt(r2(amt)) + ' ج.م', '');
       closeModal(); render(); toast('اتسجّلت التسوية في الخزنة.');
     } catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
@@ -2055,6 +2070,17 @@ form { display: flex; flex-direction: column; gap: 14px; }
       .filter(function (x) { return x.c; }).sort(function (a, b) { return b.d - a.d; });
     return { total: r2(total), list: list };
   }
+  function lineList(d, l, it) {
+    var o = d && d.id && state.invoices[d.id];
+    if (o) {
+      var m = (o.lines || []).filter(function (x) { return x.itemId === it.id && x.color === l.color && x.size === l.size; })[0];
+      if (m) { if (m.list != null) return Number(m.list) || 0; var pp = optNum(l.price); return isNaN(pp) ? 0 : pp; }
+    }
+    return Number(cpOf(it, l.color).price) || 0;
+  }
+  function lineDisc(iv) { var t = 0; (iv.lines || []).forEach(function (l) { if (l.list != null && l.list > l.price) t += (Number(l.qty) || 0) * (l.list - l.price); }); return r2(t); }
+  function grossDisp(iv) { return r2((iv.gross || 0) + lineDisc(iv)); }
+  function discDisp(iv) { return r2((iv.discount || 0) + lineDisc(iv)); }
   function invGross(d) {
     var g = 0;
     d.lines.forEach(function (l) { var q = optNum(l.qty), p = optNum(l.price); if (q > 0 && p >= 0) g += q * p; });
@@ -2118,10 +2144,10 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function newInvDraft(iv, cname) {
     if (iv) {
       var c = state.customers[iv.customerId];
-      return { id: iv.id, no: iv.no, date: iv.date, cname: c ? c.name : (iv.cname || ''), phone: c ? (c.phone || '') : '', discount: String(iv.discount || ''), note: iv.note || '', addr: iv.addr || '', ship: iv.ship ? String(iv.ship) : '', shipco: iv.shipco || '', osn: iv.osn || 0,
+      return { id: iv.id, no: iv.no, date: iv.date, cname: c ? c.name : (iv.cname || ''), phone: c ? (c.phone || '') : '', discount: String(iv.discount || ''), note: iv.note || '', addr: iv.addr || '', sdate: iv.sdate || '', ship: iv.ship ? String(iv.ship) : '', shipco: iv.shipco || '', osn: iv.osn || 0,
         dm: dmOf(iv), lines: (iv.lines || []).map(function (l) { return { itemId: l.itemId, color: l.color, size: l.size, qty: String(l.qty), price: String(l.price) }; }) };
     }
-    return { id: '', no: nextInvNo(), date: today(), cname: cname || '', phone: '', discount: '', note: '', addr: '', ship: '', shipco: '', dm: 'store', osn: nextOsn(), paid: '', credit: '', method: 'cash', lines: [blankLine()] };
+    return { id: '', no: nextInvNo(), date: today(), cname: cname || '', phone: '', discount: '', note: '', addr: '', sdate: '', ship: '', shipco: '', dm: 'store', osn: nextOsn(), paid: '', credit: '', method: 'cash', lines: [blankLine()] };
   }
   function lineCost(d, l, it) {
     var o = d.id && state.invoices[d.id];
@@ -2207,16 +2233,16 @@ form { display: flex; flex-direction: column; gap: 14px; }
       itemField = '<div class="field"><label for="l-item-' + k + '">الصنف</label><select id="l-item-' + k + '" class="linp" data-i="' + k + '" data-f="item"><option value="">اختار الصنف</option>' +
         list.map(function (x) { return '<option value="' + x.id + '"' + (x.id === l.itemId ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select></div>';
     }
-    return '<div class="lineitem">' + itemField +
+    return '<div class="lineitem alt' + (k % 2) + '"><span class="lineno">صنف ' + (k + 1) + '</span>' + itemField +
       '<div class="field"><span class="flabel">اللون</span><input type="hidden" id="l-color-' + k + '" class="linp" data-i="' + k + '" data-f="color" value="' + esc(l.color) + '">' +
       '<div id="l-ct-' + k + '">' + (it ? colorTilesHtml(l, k, it, get) : '<p class="meta">اختار الصنف الأول.</p>') + '</div></div>' +
       '<div class="field"><span class="flabel">المقاس</span><input type="hidden" id="l-size-' + k + '" class="linp" data-i="' + k + '" data-f="size" value="' + esc(l.size) + '">' +
       '<div id="l-sz-' + k + '">' + (it ? sizeTilesHtml(l, k, it, get) : '<p class="meta">—</p>') + '</div></div>' +
       '<div class="row3"><div class="field"><label for="l-qty-' + k + '">الكمية</label><input id="l-qty-' + k + '" class="linp" data-i="' + k + '" data-f="qty" inputmode="decimal" value="' + esc(l.qty) + '" autocomplete="off"></div>' +
-      '<div class="field"><label for="l-price-' + k + '">سعر القطعة</label><input id="l-price-' + k + '" class="linp" data-i="' + k + '" data-f="price" inputmode="decimal" value="' + esc(l.price) + '" autocomplete="off"></div>' +
+      '<div class="field"><label for="l-price-' + k + '">سعر القطعة</label><input id="l-price-' + k + '" class="linp" data-i="' + k + '" data-f="price" inputmode="decimal" value="' + esc(l.price) + '" autocomplete="off"><div style="display:flex;gap:6px;margin-top:6px"><button type="button" class="btn sm" data-act="price-step" data-i="' + k + '" data-d="-50" aria-label="تنزيل السعر 50 جنيه" style="flex:1;min-width:0;padding-inline:2px;white-space:nowrap">▼ 50</button><button type="button" class="btn sm" data-act="price-step" data-i="' + k + '" data-d="50" aria-label="رفع السعر 50 جنيه" style="flex:1;min-width:0;padding-inline:2px;white-space:nowrap">▲ 50</button></div></div>' +
       '<div class="field"><span class="flabel">إجمالي السطر</span><span class="ltot" id="l-tot-' + k + '" style="min-height:44px;display:flex;align-items:center">—</span></div></div>' +
       '<div style="display:flex;justify-content:flex-end"><button type="button" class="btn sm ghost" data-act="rm-line" data-i="' + k + '">شيل السطر</button></div>' +
-      '<p class="meta" id="l-av-' + k + '"></p></div>';
+      '<p class="meta" id="l-ld-' + k + '"></p><p class="meta" id="l-av-' + k + '"></p></div>';
   }
 
   function dmOf(iv) { return isSelf(iv.shipco) ? 'self' : (String(iv.shipco || '').trim() || Number(iv.ship) > 0) ? 'ship' : 'store'; }
@@ -2226,6 +2252,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ($('#v-shipco-f')) $('#v-shipco-f').hidden = m !== 'ship';
     if ($('#v-dmnote')) $('#v-dmnote').hidden = m === 'store';
     if ($('#v-addr-f')) $('#v-addr-f').hidden = m === 'store';
+    if ($('#v-sdate-f')) $('#v-sdate-f').hidden = m === 'store';
     if ($('#v-shiplbl')) $('#v-shiplbl').textContent = m === 'self' ? 'مصاريف المواصلات (ج.م)' : 'مبلغ الشحن (ج.م)';
   }
   function shipNames() { var u = {}; arr(state.invoices).forEach(function (i) { if (i.shipco) u[i.shipco] = 1; }); return Object.keys(u).sort(); }
@@ -2368,8 +2395,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
       L.push('• ' + (it ? it.name : 'صنف') + ' (' + vlabel(l.color, l.size) + ') × ' + fmt(l.qty) + ' = ' + fmt(r2(l.qty * l.price)) + (rq > 0 ? ' ↩ مرتجع ' + fmt(rq) : ''));
     });
     L.push('');
-    L.push('إجمالي الأصناف: ' + fmt(r2(iv.gross || 0)));
-    if (iv.discount > 0) L.push('الخصم: ' + fmt(iv.discount));
+    L.push('إجمالي الأصناف: ' + fmt(grossDisp(iv)));
+    if (discDisp(iv) > 0) L.push('الخصم: ' + fmt(discDisp(iv)));
     L.push('الصافي: ' + fmt(iv.total || 0));
     if (retValue(iv) > 0.004) L.push('المرتجع: ' + fmt(r2(retValue(iv))));
     if (retCharge(iv) > 0.004) L.push('رسوم شحن: ' + fmt(r2(retCharge(iv))));
@@ -2396,17 +2423,19 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<p class="meta" id="v-cinfo" style="margin-top:-6px"></p><div class="notice" id="v-phwarn" style="display:block;margin:0 0 8px" hidden></div>' +
       '<div class="field"><span class="flabel">الأصناف</span><div id="v-lines" style="display:grid;gap:12px">' + d.lines.map(function (l, k) { return retTag(d, k) + lineHtml(d, k, items); }).join('') + '</div>' +
       '<div><button type="button" class="btn sm" data-act="add-line">+ إضافة صنف</button></div></div>' +
-      '<div class="row2"><div class="field"><label for="v-disc">خصم (ج.م)</label><input id="v-disc" inputmode="decimal" placeholder="0" value="' + esc(d.discount) + '" autocomplete="off"></div>' +
-      '<div class="field"><label for="v-note">ملاحظة</label><input id="v-note" value="' + esc(d.note) + '" autocomplete="off"></div></div>' +
+      '<div class="row2"><div class="field"' + (optNum(d.discount) > 0 ? '' : ' hidden') + '><label for="v-disc">خصم على الفاتورة (ج.م)</label><input id="v-disc" inputmode="decimal" placeholder="0" value="' + esc(d.discount) + '" autocomplete="off"></div>' +
+      '<div class="field"' + (optNum(d.discount) > 0 ? '' : ' style="grid-column:1/-1"') + '><label for="v-note">ملاحظة</label><input id="v-note" value="' + esc(d.note) + '" autocomplete="off"></div></div>' +
       '<div class="field"><label for="v-dm">طريقة الاستلام</label><select id="v-dm"><option value="store"' + (d.dm === 'store' ? ' selected' : '') + '>من المحل (من غير شحن)</option><option value="ship"' + (d.dm === 'ship' ? ' selected' : '') + '>شحن بشركة</option><option value="self"' + (d.dm === 'self' ? ' selected' : '') + '>توصيل بنفسي</option></select></div>' +
       '<div class="row2" id="v-shipbox"' + (d.dm === 'store' ? ' hidden' : '') + '><div class="field" id="v-shipco-f"' + (d.dm === 'self' ? ' hidden' : '') + '><label for="v-shipco">شركة الشحن</label><input id="v-shipco" list="v-shiplist" value="' + esc(d.dm === 'self' ? '' : d.shipco) + '" autocomplete="off"><datalist id="v-shiplist">' + shipNames().filter(function (n) { return n !== SELF; }).map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist></div>' +
       '<div class="field"><label for="v-ship" id="v-shiplbl">' + (d.dm === 'self' ? 'مصاريف المواصلات (ج.م)' : 'مبلغ الشحن (ج.م)') + '</label><input id="v-ship" inputmode="decimal" placeholder="0" value="' + esc(d.ship) + '" autocomplete="off"></div></div>' +
       '<div class="field" id="v-addr-f"' + (d.dm === 'store' ? ' hidden' : '') + '><label for="v-addr">عنوان العميل (إجباري)</label><input id="v-addr" value="' + esc(d.addr || '') + '" placeholder="المحافظة - المنطقة - الشارع - رقم العمارة والدور" autocomplete="off"></div>' +
+      '<div class="field" id="v-sdate-f"' + (d.dm === 'store' ? ' hidden' : '') + '><label for="v-sdate">موعد تسليمه لشركة الشحن (اختياري)</label><input type="date" id="v-sdate" value="' + esc(d.sdate || '') + '"></div>' +
       '<p class="meta" id="v-dmnote" style="margin-top:-6px"' + (d.dm === 'store' ? ' hidden' : '') + '>الأوردر بيظهر في تاب «الأوردرات» تلقائي، ومن هناك بتتابع مراحله لحد التسليم.</p>' +
       (add ? '<div class="row2"><div class="field"><label for="v-paid">مقدم التحصيل (ج.م)</label><input id="v-paid" inputmode="decimal" placeholder="0" value="' + esc(d.paid) + '" autocomplete="off"></div>' + methodSel('v-pm', d.method, 'اتحصّل في') + '</div>' +
         '<div><button type="button" class="btn sm" data-act="pay-full">تحصيل الصافي كامل</button></div>' +
         '<div id="v-creditbox" hidden class="field"><p class="meta" id="v-creditav"></p><div class="addrow"><input id="v-credit" inputmode="decimal" placeholder="0" value="' + esc(d.credit) + '" aria-label="خصم من رصيد العميل" autocomplete="off"><button type="button" class="btn sm" data-act="use-credit">استخدم الرصيد</button></div></div>' : '') +
       '<dl class="lines"><div class="line sm"><dt>إجمالي الأصناف</dt><dd id="v-sum">—</dd></div>' +
+      '<div class="line sm" id="v-ldrow" hidden><dt>خصم الأسعار</dt><dd id="v-ld">—</dd></div>' +
       '<div class="line total"><dt>صافي الفاتورة</dt><dd id="v-net">—</dd></div>' +
       '<div class="line sm"><dt>المدفوع</dt><dd id="v-paidshow">—</dd></div>' +
       '<div class="line"><dt>المطلوب تحصيله عند الاستلام</dt><dd id="v-due">—</dd></div>' +
@@ -2424,7 +2453,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
   function syncInv() {
     var d = state.invdraft; if (!d || !$('#v-date')) return;
-    d.date = $('#v-date').value; d.cname = $('#v-cname').value; d.phone = $('#v-phone').value; d.discount = $('#v-disc').value; d.note = $('#v-note').value; if ($('#v-addr')) d.addr = $('#v-addr').value;
+    d.date = $('#v-date').value; d.cname = $('#v-cname').value; d.phone = $('#v-phone').value; d.discount = $('#v-disc').value; d.note = $('#v-note').value; if ($('#v-addr')) d.addr = $('#v-addr').value; if ($('#v-sdate')) d.sdate = $('#v-sdate').value;
     if ($('#v-paid')) d.paid = $('#v-paid').value;
     if ($('#v-pm')) d.method = $('#v-pm').value;
     if ($('#v-ship')) d.ship = $('#v-ship').value;
@@ -2474,10 +2503,17 @@ form { display: flex; flex-direction: column; gap: 14px; }
         var g0 = availGetter(d.id, k); ct.innerHTML = colorTilesHtml(l, k, it0, g0); sz.innerHTML = sizeTilesHtml(l, k, it0, g0);
       });
     }
-    var gross = 0, cogs = 0;
+    var gross = 0, cogs = 0, glist = 0;
     d.lines.forEach(function (l, k) {
       var q = optNum(l.qty), p = optNum(l.price), it = state.items[l.itemId];
-      var ok = q > 0 && p >= 0, tEl = $('#l-tot-' + k), aEl = $('#l-av-' + k);
+      var ok = q > 0 && p >= 0, tEl = $('#l-tot-' + k), aEl = $('#l-av-' + k), ldEl = $('#l-ld-' + k);
+      var lst = it && l.color ? lineList(d, l, it) : 0;
+      if (ok) glist += q * Math.max(p, lst);
+      if (ldEl) {
+        if (ok && lst > 0 && p < lst - 1e-9) { ldEl.className = 'meta'; ldEl.innerHTML = 'سعر التكويد <bdi>' + fmt(lst) + '</bdi> · خصم <b class="bad"><bdi>' + fmt(r2(q * (lst - p))) + '</bdi></b> ج.م'; }
+        else if (ok && lst > 0 && p > lst + 1e-9) { ldEl.className = 'meta'; ldEl.innerHTML = 'أعلى من سعر التكويد (<bdi>' + fmt(lst) + '</bdi>)'; }
+        else ldEl.textContent = '';
+      }
       if (tEl) tEl.innerHTML = ok ? '<bdi>' + fmt(r2(q * p)) + '</bdi> ج.م' : '—';
       if (ok) gross += q * p;
       if (it && q > 0) cogs += q * lineCost(d, l, it);
@@ -2493,7 +2529,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     });
     var disc = optNum(d.discount); if (isNaN(disc)) disc = 0;
     var net = gross - disc, pr = r2(net - cogs);
-    $('#v-sum').innerHTML = money(r2(gross));
+    $('#v-sum').innerHTML = money(r2(glist));
+    if ($('#v-ld')) { $('#v-ld').innerHTML = '− ' + money(r2(glist - gross)); $('#v-ldrow').hidden = !(glist - gross > 0.004); }
     $('#v-net').innerHTML = signed(r2(net));
     $('#v-cogs').innerHTML = money(r2(cogs));
     $('#v-profit').innerHTML = '<span class="' + (pr < 0 ? 'bad' : 'good') + '">' + signed(pr) + '</span>';
@@ -2534,7 +2571,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       if (isNaN(p) || p < 0) return err('السعر لازم يكون رقم في السطر ' + (k + 1) + '.', 'l-price-' + k);
       var key = vkey(it.id, l.color, l.size), nd = need[key] || (need[key] = { it: it, c: l.color, s: l.size, q: 0 });
       nd.q += q;
-      lines.push({ itemId: it.id, color: l.color, size: l.size, qty: q, price: p, cost: lineCost(d, l, it) });
+      lines.push({ itemId: it.id, color: l.color, size: l.size, qty: q, price: p, list: r2(lineList(d, l, it)), cost: lineCost(d, l, it) });
       gross += q * p;
     }
     if (!lines.length) return err('ضيف صنف واحد على الأقل.');
@@ -2548,6 +2585,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     else if (d.dm === 'ship' && (!String(d.shipco || '').trim() || isSelf(d.shipco))) return err('اكتب اسم شركة الشحن.', 'v-shipco');
     var addr = String(d.addr || '').trim();
     if (d.dm === 'store') addr = ''; else if (!addr && (!old || !ordDone(old))) return err('اكتب عنوان العميل.', 'v-addr');
+    var sdate = d.dm === 'store' ? '' : String(d.sdate || '').trim();
+    if (sdate && !/^\d{4}-\d{2}-\d{2}$/.test(sdate)) return err('موعد الشحن مش مظبوط.', 'v-sdate');
     var shipV = String(d.ship || '').trim() === '' ? 0 : optNum(d.ship);
     if (isNaN(shipV) || shipV < 0) return err('مبلغ الشحن لازم يكون رقم.', 'v-ship');
     var net = r2(gross - disc), paidNew = 0, creditNew = 0, cn0 = d.cname.trim();
@@ -2578,7 +2617,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
         ops.push(function () { return put('customers', custId, nc); });
       }
     }
-    var iv = { id: id || uid(), no: old ? old.no : nextInvNo(), date: d.date, custId: custId, cname: cname, lines: lines, discount: disc, note: d.note.trim(), addr: addr, ship: r2(shipV), shipco: String(d.shipco || '').trim(), osn: old ? (old.osn || nextOsn()) : nextOsn(), sample: !!(old && old.sample), ordx: old, ts: old ? old.ts : Date.now() };
+    var iv = { id: id || uid(), no: old ? old.no : nextInvNo(), date: d.date, custId: custId, cname: cname, lines: lines, discount: disc, note: d.note.trim(), addr: addr, sdate: sdate, ship: r2(shipV), shipco: String(d.shipco || '').trim(), osn: old ? (old.osn || nextOsn()) : nextOsn(), sample: !!(old && old.sample), ordx: old, ts: old ? old.ts : Date.now() };
     var writes = invoiceWrites(iv), keep = {};
     writes.forEach(function (w) { keep[w[1]] = true; });
     var invDoc = writes.filter(function (w) { return w[0] === 'invoices'; })[0];
@@ -3106,7 +3145,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       var cobj = it ? (it.colors || []).filter(function (c) { return c.name === l.color; })[0] : null;
       var im = cobj && cobj.photo ? '<img src="' + esc(cobj.photo) + '" style="width:40px;height:40px;object-fit:cover;border-radius:6px;flex:none" alt="">' : '';
       return '<div style="display:flex;align-items:center;gap:8px;padding:7px 8px;' + (k % 2 === 0 ? 'background:' + TINT + ';border-radius:8px;' : '') + 'margin-top:4px">' + im +
-        '<span style="flex:1">' + esc(nm) + (retQtyOf(iv, k) > 0 ? ' <b style="color:#b3402a">(مرتجع ' + fmt(retQtyOf(iv, k)) + ')</b>' : '') + '<br><span style="font-size:12px;color:' + MU + '">' + fmt(l.price) + ' ج.م للقطعة</span></span>' +
+        '<span style="flex:1">' + esc(nm) + (retQtyOf(iv, k) > 0 ? ' <b style="color:#b3402a">(مرتجع ' + fmt(retQtyOf(iv, k)) + ')</b>' : '') + '<br><span style="font-size:12px;color:' + MU + '">' + (l.list > l.price ? '<s>' + fmt(l.list) + '</s> ' : '') + fmt(l.price) + ' ج.م للقطعة</span></span>' +
         '<span style="width:34px;text-align:center">' + fmt(l.qty) + '</span><span style="width:64px;text-align:left;font-weight:600">' + fmt(r2(l.qty * l.price)) + '</span></div>';
     }).join('');
     var tl = function (a, b, strong) { return '<div style="display:flex;justify-content:space-between;' + (strong ? 'font-weight:700;font-size:16px;' : '') + '"><span>' + a + '</span><span>' + b + '</span></div>'; };
@@ -3118,7 +3157,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
       '<div style="border-top:2px dashed ' + GD + ';margin:12px 0 8px"></div>' +
       '<div style="display:flex;justify-content:space-between;font-size:12px;color:' + GT + ';font-weight:700"><span style="flex:1">الصنف</span><span style="width:34px;text-align:center">كمية</span><span style="width:64px;text-align:left">الإجمالي</span></div>' + rows +
       '<div style="border-top:2px dashed ' + GD + ';margin:14px 0 8px"></div>' +
-      tl('إجمالي الأصناف', fmt(r2(iv.gross || 0))) + (iv.discount > 0 ? tl('الخصم', '− ' + fmt(iv.discount)) : '') + tl('الصافي', fmt(iv.total || 0) + ' ج.م', true) + (retValue(iv) > 0.004 ? tl('مرتجع', '− ' + fmt(r2(retValue(iv)))) : '') + tl('المدفوع', fmt(paid)) +
+      tl('إجمالي الأصناف', fmt(grossDisp(iv))) + (discDisp(iv) > 0 ? tl('الخصم', '− ' + fmt(discDisp(iv))) : '') + tl('الصافي', fmt(iv.total || 0) + ' ج.م', true) + (retValue(iv) > 0.004 ? tl('مرتجع', '− ' + fmt(r2(retValue(iv)))) : '') + tl('المدفوع', fmt(paid)) +
       '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;background:' + BOX + ';color:#ffffff;border-radius:12px;padding:10px 14px"><span style="font-weight:700;color:#ffffff">' + (rem > 0.004 ? 'المطلوب' : 'الفاتورة مسدّدة') + '</span><span style="font-family:\'Readex Pro\',sans-serif;font-size:22px;font-weight:700;color:#ffffff">' + (rem > 0.004 ? fmt(rem) + ' ج.م' : '✓') + '</span></div>' +
       (iv.note ? '<div style="margin-top:12px;font-size:13px"><span style="color:' + MU + '">ملاحظات:</span> ' + esc(iv.note) + '</div>' : '') +
       socHtml(iv, MU, GT, GD, TINT) +
@@ -3258,7 +3297,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v64 · مشاركة ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v66 · موعد الشحن ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3980,7 +4019,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var act = all.filter(function (iv) { return !ordDone(iv); }), dn = all.filter(ordDone);
     var oq = String(state.ordq || '').trim().toLowerCase().replace(/^#/, '');
     var base = oq ? all.filter(function (iv) { return [invNo(iv.no), custNameOf(iv), iv.waybill || '', iv.shipco || ''].join(' ').toLowerCase().indexOf(oq) !== -1; }) : (f === 'delivered' ? dn : f === 'all' ? all : act);
-    var list = base.slice().sort(function (a, b) { return (b.no || 0) - (a.no || 0); });
+    var list = base.slice().sort(function (a, b) {
+      var sa = a.sdate && ['shipped', 'delivered', 'returned'].indexOf(ostOf(a)) === -1, sb = b.sdate && ['shipped', 'delivered', 'returned'].indexOf(ostOf(b)) === -1;
+      if (sa && sb && a.sdate !== b.sdate) return a.sdate < b.sdate ? -1 : 1;
+      if (!!sa !== !!sb) return sa ? -1 : 1;
+      return (b.no || 0) - (a.no || 0);
+    });
     return { all: all, f: f, act: act, dn: dn, oq: oq, list: list };
   }
   function tmList() {
@@ -4015,8 +4059,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var list = invList(), T = { t: 0, d: 0, rt: 0, p: 0, r: 0 }, rows = [];
     list.forEach(function (iv) {
       var canc = iv.status === 'cancelled', tot = iv.total || 0, rt = retValue(iv), pd = invPaid(iv), rem = invRemain(iv);
-      if (!canc) { T.t += tot; T.d += iv.discount || 0; T.rt += rt; T.p += pd; T.r += rem; }
-      rows.push([invNo(iv.no), showDate(iv.date), custNameOf(iv) || 'عميل نقدي', phoneOf(iv), r2(tot), r2(iv.discount || 0), r2(rt), r2(pd), r2(rem), invStatus(iv).t, DM_NAMES[dmOf(iv)], isOrder(iv) ? STAGE_NAMES[ostOf(iv)] || '' : '']);
+      if (!canc) { T.t += tot; T.d += discDisp(iv); T.rt += rt; T.p += pd; T.r += rem; }
+      rows.push([invNo(iv.no), showDate(iv.date), custNameOf(iv) || 'عميل نقدي', phoneOf(iv), r2(tot), discDisp(iv), r2(rt), r2(pd), r2(rem), invStatus(iv).t, DM_NAMES[dmOf(iv)], isOrder(iv) ? STAGE_NAMES[ostOf(iv)] || '' : '']);
     });
     var fl = { all: 'الكل', due: 'لسه فيها مطلوب تحصيل', ship: 'شحن', store: 'من المحل', cancelled: 'الملغية' }[state.invfilter] || '';
     var cc = state.invcust && state.customers[state.invcust];
@@ -4032,13 +4076,13 @@ form { display: flex; flex-direction: column; gap: 14px; }
     O.list.forEach(function (iv) {
       var tot = iv.total || 0, rem = invRemain(iv), rt = retValue(iv), sh = Number(iv.ship) || 0;
       T.t += tot; T.s += sh; T.r += rem; T.rt += rt;
-      rows.push([invNo(iv.no), showDate(iv.date), custNameOf(iv) || 'عميل نقدي', iv.shipco || '', iv.waybill || '', STAGE_NAMES[ostOf(iv)] || '', r2(tot), r2(sh), r2(rem), r2(rt)]);
+      rows.push([invNo(iv.no), showDate(iv.date), custNameOf(iv) || 'عميل نقدي', iv.shipco || '', iv.waybill || '', STAGE_NAMES[ostOf(iv)] || '', iv.sdate ? showDate(iv.sdate) : '', r2(tot), r2(sh), r2(rem), r2(rt)]);
     });
     var fl = O.oq ? 'بحث: ' + O.oq : { active: 'الأوردرات الشغّالة', delivered: 'اللي خلصت', all: 'كل الأوردرات' }[O.f];
     return mkDs({
       title: 'كشف الأوردرات', file: 'أوردرات - ' + today(), sheet: 'الأوردرات', sub: fl + ' · ' + O.list.length + ' أوردر',
-      sections: [{ cols: [{ h: 'الفاتورة', w: 9 }, { h: 'التاريخ', w: 13 }, { h: 'العميل', w: 20 }, { h: 'شركة الشحن', w: 15 }, { h: 'البوليصة', w: 14 }, { h: 'المرحلة', w: 11 }, { h: 'الإجمالي', w: 11, n: 1 }, { h: 'الشحن', w: 9, n: 1 }, { h: 'المتبقي', w: 11, n: 1 }, { h: 'مرتجع', w: 9, n: 1 }],
-        rows: rows, totals: ['', '', 'الإجمالي', '', '', '', r2(T.t), r2(T.s), r2(T.r), r2(T.rt)] }]
+      sections: [{ cols: [{ h: 'الفاتورة', w: 9 }, { h: 'التاريخ', w: 13 }, { h: 'العميل', w: 20 }, { h: 'شركة الشحن', w: 15 }, { h: 'البوليصة', w: 14 }, { h: 'المرحلة', w: 11 }, { h: 'موعد الشحن', w: 12 }, { h: 'الإجمالي', w: 11, n: 1 }, { h: 'الشحن', w: 9, n: 1 }, { h: 'المتبقي', w: 11, n: 1 }, { h: 'مرتجع', w: 9, n: 1 }],
+        rows: rows, totals: ['', '', 'الإجمالي', '', '', '', '', r2(T.t), r2(T.s), r2(T.r), r2(T.rt)] }]
     });
   }
   function dsTreasury() {
@@ -4762,6 +4806,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'refund-cust': function (b) { if (state.customers[b.dataset.id]) openModal(refundModalHtml(b.dataset.id), 'refund'); },
     'inv-pdf': function (b) { invoicePdf(b.dataset.id); },
     'inv-share': function (b) { invoiceShare(b.dataset.id); },
+    'price-step': function (b) {
+      var k = Number(b.dataset.i), e = $('#l-price-' + k); if (!e) return;
+      var p = optNum(e.value); if (isNaN(p)) p = 0;
+      e.value = String(Math.max(0, r2(p + Number(b.dataset.d)))); updateInvLive();
+    },
     'sh-share': function (b) { shShare(b.dataset.k); },
     'sh-dl': function (b) { shDl(b.dataset.k); },
     'sh-close': function () { closeShSheet(); },
@@ -4883,6 +4932,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     else if (t.classList && t.classList.contains('cin')) { updateBatchTotal(); }
     else if (t.id === 'cq') { state.custq = t.value; render(); }
     else if (t.id === 'oq') { state.ordq = t.value; render(); }
+    else if (t.id === 's-fee') { var sa0 = shipAccts().filter(function (x) { return x.name === state.settleco; })[0]; if (sa0 && $('#s-amt')) { var fv = optNum(t.value); $('#s-amt').value = String(Math.max(0, r2(sa0.net - (isNaN(fv) ? 0 : fv)))); } }
     else if (state.modal === 'invoice' && t.dataset && t.dataset.f === 'code') {
       var cv = t.value.trim(); if (cv.length < 2) return;
       syncInv(); var ck = Number(t.dataset.i), cl = state.invdraft.lines[ck], cit = state.items[cl.itemId]; if (!cit) return;
