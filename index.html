@@ -3240,9 +3240,16 @@ form { display: flex; flex-direction: column; gap: 14px; }
   /* social links + invoice share */
   var SOC = [['fb', 'فيسبوك'], ['ig', 'انستجرام'], ['tt', 'تيك توك']];
   function socialCfg() { var x = (state.settings || {}).social; return x && x.kind === 'social' ? x : {}; }
-  function socUrl(v) { v = String(v || '').trim(); if (!v) return ''; return /^https?:\/\//i.test(v) ? v : 'https://' + v.replace(/^\/+/, ''); }
+  function socUrl(v, key) {
+    v = String(v || '').replace(/\s+/g, '').trim(); if (!v) return '';
+    if (/^@[\w.]+$/.test(v) && key === 'tt') v = 'tiktok.com/' + v;
+    if (/^@[\w.]+$/.test(v) && key === 'ig') v = 'instagram.com/' + v.slice(1);
+    v = /^https?:\/\//i.test(v) ? v : 'https://' + v.replace(/^\/+/, '');
+    if (key === 'tt' || key === 'ig' || (key === 'fb' && !/profile\.php/i.test(v))) v = v.replace(/[?#].*$/, '');
+    return v;
+  }
   function socShort(u) { return u.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, ''); }
-  function socList() { var c = socialCfg(); return SOC.map(function (p) { var u = socUrl(c[p[0]]); return u ? [p[1], u] : null; }).filter(Boolean); }
+  function socList() { var c = socialCfg(); return SOC.map(function (p) { var u = socUrl(c[p[0]], p[0]); return u ? [p[1], u] : null; }).filter(Boolean); }
   function socHtml(iv, MU, GT, GD, TINT) {
     var l = socList(); if (!l.length) return '';
     return '<div style="margin-top:16px;border-top:2px dashed ' + GD + ';padding-top:10px"><div style="text-align:center;font-size:13px;color:' + MU + ';margin-bottom:4px">تابعونا على صفحاتنا</div>' +
@@ -3257,7 +3264,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
   async function saveSocial() {
     var o = { kind: 'social', ts: Date.now() };
-    SOC.forEach(function (p) { o[p[0]] = socUrl($('#so-' + p[0]).value); });
+    SOC.forEach(function (p) { o[p[0]] = socUrl($('#so-' + p[0]).value, p[0]); });
     state.saving = true; $('#f-save').disabled = true;
     try { await put('settings', 'social', o); closeModal(); render(); toast('اتحفظت روابط الصفحات.'); }
     catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
@@ -3370,7 +3377,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v67 · كشف التسليم ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v68 · روابط نضيفة ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
