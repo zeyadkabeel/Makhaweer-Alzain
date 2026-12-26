@@ -1950,7 +1950,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
       h += self ? methodSel('o-cm', 'cash', 'اتحصّل في') : '<p class="meta">المبلغ بيتسجّل متحصّل عند <b>' + esc(iv.shipco) + '</b> ومش بيدخل الخزنة لحد التسوية معاها.</p>';
     } else h += '<p class="meta">الفاتورة مسدّدة بالكامل، مفيش تحصيل.</p>';
     var pre0 = state.money[iv.id + '_ship'], cf0 = !self && shipCfg(iv.shipco);
-    if (iv.ship > 0 && pre0 && pre0.atHandover) {
+    if (self) {
+      h += '<div class="field"><label for="o-tc">تكلفة المواصلات (ج.م)</label><input id="o-tc" inputmode="decimal" value="' + (iv.ship > 0 ? iv.ship : '') + '" placeholder="اكتب 0 لو مفيش" autocomplete="off"></div>' + methodSel('o-fm', 'cash', 'تكلفة المواصلات اتدفعت من');
+    } else if (iv.ship > 0 && pre0 && pre0.atHandover) {
       h += '<p class="meta">مصروف الشحن <b><bdi>' + fmt(iv.ship) + '</bdi></b> ج.م اتسجّل قبل كده لما سلّمته للشركة (مدفوع مقدم).</p>';
     } else if (iv.ship > 0 && cf0) {
       h += methodSel('o-fm', cf0.method, 'مصروف الشحن (' + fmt(iv.ship) + ' ج.م) اتدفع مقدم من');
@@ -1971,17 +1973,21 @@ form { display: flex; flex-direction: column; gap: 14px; }
     }
     var tasks = [], tag = 'أوردر فاتورة ' + invNo(iv.no);
     if (amt > 0.004) tasks.push(function () { return put('payments', iv.id + '_cod', { invoiceId: iv.id, customerId: iv.customerId || '', amount: r2(amt), method: self ? $('#o-cm').value : 'ship', shipco: self ? '' : iv.shipco, date: date, note: self ? 'تحصيل عند التسليم (توصيل بنفسي)' : 'تحصيل عند التسليم عن طريق ' + iv.shipco, ts: Date.now() }); });
-    var pre0 = state.money[iv.id + '_ship'], cf0 = !self && shipCfg(iv.shipco);
-    if (iv.ship > 0 && !(pre0 && pre0.atHandover)) {
-      var fee = { kind: 'expense', amount: r2(iv.ship), category: 'شحن - تم التسليم', note: tag + (self ? ' · توصيل بنفسي' : ' · ' + iv.shipco), ordId: iv.id, ordfee: true, date: date, ts: Date.now() };
+    var pre0 = state.money[iv.id + '_ship'], cf0 = !self && shipCfg(iv.shipco), shipAmt = Number(iv.ship) || 0;
+    if (self) {
+      shipAmt = optNum($('#o-tc').value); if (isNaN(shipAmt) || shipAmt < 0) return err('تكلفة المواصلات لازم تكون رقم (أو 0).', 'o-tc');
+      if (shipAmt > 5000) return err('تكلفة المواصلات كبيرة. راجع الرقم.', 'o-tc');
+    }
+    if (shipAmt > 0 && !(pre0 && pre0.atHandover)) {
+      var fee = { kind: 'expense', amount: r2(shipAmt), category: 'شحن - تم التسليم', note: tag + (self ? ' · توصيل بنفسي' : ' · ' + iv.shipco), ordId: iv.id, ordfee: true, date: date, ts: Date.now() };
       if (self) fee.method = $('#o-fm').value; else if (cf0) { fee.method = $('#o-fm').value; fee.upfront = true; fee.shipco = iv.shipco; } else { fee.credit = true; fee.shipco = iv.shipco; }
       tasks.push(function () { return put('money', iv.id + '_ship', fee); });
     }
     state.saving = true; $('#f-save').disabled = true;
     try {
       await pool(tasks, 3);
-      await ordUpdate(iv, { ost: 'delivered', deliveredDate: date });
-      closeModal(); render(); toast('الأوردر اتسلّم وسُجّل مصروف الشحن.');
+      await ordUpdate(iv, self ? { ost: 'delivered', deliveredDate: date, ship: r2(shipAmt) } : { ost: 'delivered', deliveredDate: date });
+      closeModal(); render(); toast(shipAmt > 0 ? 'الأوردر اتسلّم وسُجّل مصروف الشحن.' : 'الأوردر اتسلّم.');
     } catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
   }
   async function rollbackDelivered(iv) {
@@ -3689,7 +3695,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v78 · كشف توصيل بنفسي ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v79 · تكلفة المواصلات عند التسليم ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
