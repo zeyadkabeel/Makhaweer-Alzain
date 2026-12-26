@@ -1473,27 +1473,29 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
 
   /* ---- delivery manifest (handover sheet for the shipping company) ---- */
-  function mfEligible() {
+  function mfEligible(self) {
     return arr(state.invoices).filter(function (iv) {
       var k = ostOf(iv), co = String(iv.shipco || '').trim();
-      return isOrder(iv) && (k === 'new' || k === 'ready' || k === 'packed') && co && !isSelf(co);
+      return isOrder(iv) && (k === 'new' || k === 'ready' || k === 'packed') && co && (self ? isSelf(co) : !isSelf(co));
     });
   }
+  function mfSelf() { return !!(state.mf && state.mf.co === '__self'); }
   function mfRows() {
     var m = state.mf || (state.mf = { co: '', td: false, off: {} }), t = today();
-    return mfEligible().filter(function (iv) {
-      if (m.co && String(iv.shipco).trim() !== m.co) return false;
+    return mfEligible(m.co === '__self').filter(function (iv) {
+      if (m.co && m.co !== '__self' && String(iv.shipco).trim() !== m.co) return false;
       if (m.td && !(iv.sdate && iv.sdate <= t)) return false;
       return true;
     }).sort(function (a, b) {
       var ca = String(a.shipco).trim(), cb = String(b.shipco).trim();
       if (ca !== cb) return ca < cb ? -1 : 1;
+      if (m.co === '__self') { var aa = String(a.addr || ''), ab = String(b.addr || ''); if (aa !== ab) return aa < ab ? -1 : 1; }
       var sa = a.sdate || '9999', sb = b.sdate || '9999';
       if (sa !== sb) return sa < sb ? -1 : 1;
       return (a.no || 0) - (b.no || 0);
     });
   }
-  function mfSel() { var m = state.mf; return mfRows().filter(function (iv) { return !m.off[iv.id] && Number(iv.ship) > 0; }); }
+  function mfSel() { var m = state.mf; return mfRows().filter(function (iv) { return !m.off[iv.id] && (isSelf(iv.shipco) || Number(iv.ship) > 0); }); }
   function mfPhone(iv) { var c = state.customers[iv.customerId]; return c && c.phone ? c.phone : ''; }
   function mfSumTxt() {
     var sel = mfSel(), tot = 0; sel.forEach(function (iv) { tot += invRemain(iv); });
@@ -1501,32 +1503,35 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
   function manifestHtml() {
     var m = state.mf || (state.mf = { co: '', td: false, off: {} }), rows = mfRows(), cos = {};
-    mfEligible().forEach(function (iv) { cos[String(iv.shipco).trim()] = 1; });
-    var coList = Object.keys(cos).sort();
-    if (m.co && !cos[m.co]) m.co = '';
-    var hidden = arr(state.invoices).filter(function (iv) { var k = ostOf(iv); return isOrder(iv) && (k === 'new' || k === 'ready' || k === 'packed') && (!String(iv.shipco || '').trim() || isSelf(iv.shipco)); }).length;
-    return '<form id="mform" data-kind="manifest" novalidate><h2 id="mtitle">كشف تسليم لشركة الشحن</h2>' +
-      '<div class="field"><label for="mf-co">الشركة</label><select id="mf-co"><option value="">كل الشركات</option>' + coList.map(function (c) { return '<option value="' + esc(c) + '"' + (m.co === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
+    mfEligible(false).forEach(function (iv) { cos[String(iv.shipco).trim()] = 1; });
+    var coList = Object.keys(cos).sort(), selfN = mfEligible(true).length, SF = m.co === '__self';
+    if (m.co && m.co !== '__self' && !cos[m.co]) m.co = '';
+    var hidden = SF ? 0 : arr(state.invoices).filter(function (iv) { var k = ostOf(iv); return isOrder(iv) && (k === 'new' || k === 'ready' || k === 'packed') && !String(iv.shipco || '').trim(); }).length;
+    return '<form id="mform" data-kind="manifest" novalidate><h2 id="mtitle">' + (SF ? 'كشف توصيل بنفسي' : 'كشف تسليم لشركة الشحن') + '</h2>' +
+      '<div class="field"><label for="mf-co">الشركة</label><select id="mf-co"><option value="">كل الشركات</option><option value="__self"' + (SF ? ' selected' : '') + '>توصيل بنفسي (' + selfN + ')</option>' + coList.map(function (c) { return '<option value="' + esc(c) + '"' + (m.co === c ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></div>' +
       '<label class="chk" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" id="mf-td"' + (m.td ? ' checked' : '') + '> أوردرات موعد شحنها النهاردة أو قبل كده بس</label>' +
       (rows.length ? '<ul class="list">' + rows.map(function (iv) {
         var ph = mfPhone(iv);
-        return '<li class="mrow"><label style="display:flex;gap:8px;align-items:flex-start;min-width:0"><input type="checkbox" class="mf-ck" data-id="' + iv.id + '"' + (m.off[iv.id] || !(Number(iv.ship) > 0) ? '' : ' checked') + (Number(iv.ship) > 0 ? '' : ' disabled') + ' style="margin-top:4px"><div style="min-width:0"><b><bdi>' + invNo(iv.no) + '</bdi> · ' + esc(custNameOf(iv) || 'عميل نقدي') + '</b><div class="meta">' + (ph ? '<bdi dir="ltr">' + esc(ph) + '</bdi> · ' : '') + (iv.addr ? esc(iv.addr) : '<b class="bad">بدون عنوان</b>') + (m.co ? '' : ' · ' + esc(iv.shipco)) + (Number(iv.ship) > 0 ? '' : ' · <b class="bad">مفيش مبلغ شحن (عدّله من الفاتورة)</b>') + '</div></div></label><div class="amt">' + money(r2(invRemain(iv))) + '</div></li>';
+        return '<li class="mrow"><label style="display:flex;gap:8px;align-items:flex-start;min-width:0"><input type="checkbox" class="mf-ck" data-id="' + iv.id + '"' + (m.off[iv.id] || !(SF || Number(iv.ship) > 0) ? '' : ' checked') + (SF || Number(iv.ship) > 0 ? '' : ' disabled') + ' style="margin-top:4px"><div style="min-width:0"><b><bdi>' + invNo(iv.no) + '</bdi> · ' + esc(custNameOf(iv) || 'عميل نقدي') + '</b><div class="meta">' + (ph ? '<bdi dir="ltr">' + esc(ph) + '</bdi> · ' : '') + (iv.addr ? esc(iv.addr) : '<b class="bad">بدون عنوان</b>') + (m.co ? '' : ' · ' + esc(iv.shipco)) + (SF || Number(iv.ship) > 0 ? '' : ' · <b class="bad">مفيش مبلغ شحن (عدّله من الفاتورة)</b>') + '</div></div></label><div class="amt">' + money(r2(invRemain(iv))) + '</div></li>';
       }).join('') + '</ul>' : '<p class="meta">مفيش أوردرات جاهزة للتسليم بالاختيار ده.</p>') +
-      (hidden ? '<p class="meta">' + hidden + ' أوردر مش ظاهرين لأنهم من غير شركة شحن أو توصيل بنفسك.</p>' : '') +
+      (hidden ? '<p class="meta">' + hidden + ' أوردر مش ظاهرين لأنهم من غير شركة شحن. أوردرات «توصيل بنفسي» تلاقيها من القايمة فوق.</p>' : '') +
       '<p class="meta" id="mf-sum"><b>' + esc(mfSumTxt()) + '</b></p>' +
       '<div class="btnrow"><button type="button" class="btn sm" data-act="mf-pdf">PDF</button><button type="button" class="btn sm" data-act="mf-xlsx">Excel</button></div>' +
       '<div id="mf-conf" hidden class="panel" style="margin-top:10px"><p id="mf-conft" style="margin:0 0 8px"></p><div class="btnrow"><button type="button" class="btn primary" data-act="mf-go" id="mf-gob">تأكيد التسليم</button><button type="button" class="btn" data-act="mf-no">لا</button></div></div>' +
-      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="button" class="btn primary" data-act="mf-ship">سلّمت الكل للشركة</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="button" class="btn primary" data-act="mf-ship">' + (SF ? 'خرجت للتسليم' : 'سلّمت الكل للشركة') + '</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
   }
   function mfDs() {
     var sel = mfSel(); if (!sel.length) { toast('اختار أوردر واحد على الأقل.'); return null; }
     var by = {}, T = 0; sel.forEach(function (iv) { var c = String(iv.shipco).trim(); (by[c] = by[c] || []).push(iv); });
     var secs = Object.keys(by).sort().map(function (c) {
-      var t = 0, rows = by[c].map(function (iv) { var r = r2(invRemain(iv)); t += r; return [invNo(iv.no), custNameOf(iv) || 'عميل نقدي', mfPhone(iv), iv.addr || '', r, iv.waybill || '']; });
+      var SF = isSelf(c), t = 0, rows = by[c].map(function (iv) { var r = r2(invRemain(iv)); t += r; var o = [invNo(iv.no), custNameOf(iv) || 'عميل نقدي', mfPhone(iv), iv.addr || '', r]; if (!SF) o.push(iv.waybill || ''); return o; });
       T += t;
-      return { title: c + ' · ' + rows.length + ' أوردر', cols: [{ h: 'الفاتورة', w: 8 }, { h: 'العميل', w: 16 }, { h: 'الموبايل', w: 13 }, { h: 'العنوان', w: 30 }, { h: 'مبلغ التحصيل', w: 11, n: 1 }, { h: 'رقم البوليصة', w: 13 }], rows: rows, totals: ['', '', '', 'الإجمالي', r2(t), ''] };
+      var cols = [{ h: 'الفاتورة', w: 8 }, { h: 'العميل', w: 16 }, { h: 'الموبايل', w: 13 }, { h: 'العنوان', w: 30 }, { h: 'مبلغ التحصيل', w: 11, n: 1 }];
+      if (!SF) cols.push({ h: 'رقم البوليصة', w: 13 });
+      return { title: c + ' · ' + rows.length + ' أوردر', cols: cols, rows: rows, totals: SF ? ['', '', '', 'الإجمالي', r2(t)] : ['', '', '', 'الإجمالي', r2(t), ''] };
     });
-    return mkDs({ title: 'كشف تسليم لشركة الشحن', file: 'كشف تسليم - ' + (state.mf.co || 'كل الشركات') + ' - ' + today(), sheet: 'التسليم', sub: showDate(today()) + ' · ' + sel.length + ' أوردر · إجمالي التحصيل ' + fmt(r2(T)) + ' ج.م · توقيع المندوب: ____________', sections: secs });
+    var sf = mfSelf();
+    return mkDs({ title: sf ? 'كشف توصيل بنفسي' : 'كشف تسليم لشركة الشحن', file: (sf ? 'كشف توصيل بنفسي - ' : 'كشف تسليم - ' + (state.mf.co || 'كل الشركات') + ' - ') + today(), sheet: 'التسليم', sub: showDate(today()) + ' · ' + sel.length + ' أوردر · إجمالي التحصيل ' + fmt(r2(T)) + ' ج.م' + (sf ? '' : ' · توقيع المندوب: ____________'), sections: secs });
   }
   function mfRefresh() { $('#sheet').innerHTML = manifestHtml(); }
   async function mfGo() {
@@ -1541,7 +1546,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
         await ordUpdate(iv, { ost: 'shipped', shipco: co, waybill: iv.waybill || '', ship: r2(fee), shippedDate: today() });
         done++;
       }
-      state.mf.off = {}; closeModal(); render(); toast('اتسجّل تسليم ' + done + ' أوردر للشركة.');
+      var sf = mfSelf(); state.mf.off = {}; closeModal(); render(); toast(sf ? 'اتعلّم ' + done + ' أوردر إنهم خرجوا للتسليم.' : 'اتسجّل تسليم ' + done + ' أوردر للشركة.');
     } catch (e) { fail(e); if (done) { toast('اتسلّم ' + done + ' من ' + sel.length + ' بس. راجع الأوردرات.'); } var b2 = $('#mf-gob'); if (b2) b2.disabled = false; }
   }
   function setBadge(iv) {
@@ -3684,7 +3689,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v77 · إشعار الأوردرات ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v78 · كشف توصيل بنفسي ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -5244,7 +5249,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     'mf-ship': function () {
       var sel = mfSel(); if (!sel.length) { toast('اختار أوردر واحد على الأقل.'); return; }
       var cos = {}; sel.forEach(function (iv) { cos[String(iv.shipco).trim()] = 1; });
-      $('#mf-conft').textContent = 'هتسجّل تسليم ' + sel.length + ' أوردر لـ ' + Object.keys(cos).join('، ') + '. لو الشركة بتتدفع مقدم هيتسجّل مصروف الشحن لكل أوردر.';
+      $('#mf-conft').textContent = mfSelf() ? 'هتعلّم ' + sel.length + ' أوردر إنهم خرجوا للتسليم. مصروف التوصيل هتسجّله بعد ما ترجع، في خطوة «اتسلّم».' : 'هتسجّل تسليم ' + sel.length + ' أوردر لـ ' + Object.keys(cos).join('، ') + '. لو الشركة بتتدفع مقدم هيتسجّل مصروف الشحن لكل أوردر.';
       $('#mf-conf').hidden = false;
     },
     'mf-no': function () { $('#mf-conf').hidden = true; },
