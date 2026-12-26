@@ -8,6 +8,23 @@ function cairo() {
 }
 function addDay(d) { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + 1); return t.toISOString().slice(0, 10); }
 
+// بيصلّح أسطر الـ private_key لو اتنسخت وفيها فواصل أسطر حقيقية
+function fixJson(t) {
+  let o = '', inS = false, esc = false;
+  for (const ch of t) {
+    if (inS) {
+      if (esc) { esc = false; o += ch; continue; }
+      if (ch === '\\') { esc = true; o += ch; continue; }
+      if (ch === '"') { inS = false; o += ch; continue; }
+      if (ch === '\n') { o += '\\n'; continue; }
+      if (ch === '\r') continue;
+      if (ch === '\t') { o += '\\t'; continue; }
+      o += ch;
+    } else { if (ch === '"') inS = true; o += ch; }
+  }
+  return o;
+}
+
 async function main() {
   const c = cairo(), force = process.env.FORCE === 'true';
   if (c.hour !== 8 && !force) { console.log('مش ميعاد الإشعار (الساعة ' + c.hour + ' بتوقيت القاهرة).'); return; }
@@ -15,7 +32,7 @@ async function main() {
   console.log('طول المفتاح: ' + raw.length + '، أول حرف: ' + (raw[0] || 'فاضي'));
   if (!raw) throw new Error('المفتاح فاضي: السر FIREBASE_SERVICE_ACCOUNT مش واصل.');
   let key;
-  try { key = JSON.parse(raw); } catch (e) { throw new Error('المفتاح مش JSON سليم: ' + e.message); }
+  try { key = JSON.parse(fixJson(raw)); } catch (e) { throw new Error('المفتاح مش JSON سليم: ' + e.message); }
   if (!key.private_key || !key.client_email) throw new Error('ده مش ملف مفتاح السيرفر (ناقص private_key). الأنواع الموجودة: ' + Object.keys(key).slice(0, 8).join(', '));
   admin.initializeApp({ credential: admin.credential.cert(key) });
   const db = admin.firestore(), today = c.date, tmr = addDay(today);
