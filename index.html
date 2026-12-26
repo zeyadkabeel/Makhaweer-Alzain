@@ -13,6 +13,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 <title>دفتر المحل</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -3683,7 +3684,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v76 · صورة المخزون أكبر ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v77 · إشعار الأوردرات ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -4749,11 +4750,18 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if (Math.abs(unrec) > 1) capRows.push(['مخزون أول المدة (بدون قيد شراء)', unrec]);
     var rc = opt.reClosing || lastClose();
     capRows.push(['إجمالي رأس المال (ثابت، بيتغيّر بس لما تضيف رصيد)', capTotal]);
-    if (rc) capRows.push(['أرباح مرحّلة (من سنين مقفولة لحد ' + showDate(rc.date) + ')', r2(rc.reTotal)], ['ربح بعد الإقفال', r2(profitAll - rc.profitCum)], ['مسحوبات بعد الإقفال', negz(r2(cout - rc.drawCum))]);
+    var rcRows = function (hd) {
+      var R = r2(rc.reTotal), P = r2(profitAll - rc.profitCum), d = Math.max(0, r2(cout - rc.drawCum)), fr = R > 0 ? Math.min(R, d) : 0, ex = r2(d - fr), o = [[hd + showDate(rc.date) + ')', R]];
+      if (fr > 0) o.push(['مسحوب من الأرباح المرحّلة', -fr], ['أرباح مرحّلة متبقية', r2(R - fr)]);
+      o.push(['ربح بعد الإقفال', P]);
+      if (ex > 0) o.push(['مسحوبات زيادة عن المرحّلة (اتخصمت من ربح السنة الجديدة)', -ex], ['صافي ربح بعد الإقفال والمسحوبات', r2(P - ex)]);
+      return o;
+    };
+    if (rc) rcRows('أرباح مرحّلة (من سنين مقفولة لحد ').forEach(function (x) { capRows.push(x); });
     else capRows.push(['الأرباح التراكمية (من الأول لحد دلوقتي)', profitAll], ['المسحوبات', cout ? -r2(cout) : 0]);
     capRows.push(['صافي حقوق الملكية', E]);
     var left = r2(profitAll - cout), freeCash = r2(cash - sup), canTake = Math.max(0, Math.min(left, freeCash));
-    var distRows = (rc ? [['أرباح مرحّلة (لحد ' + showDate(rc.date) + ')', r2(rc.reTotal)], ['ربح بعد الإقفال', r2(profitAll - rc.profitCum)], ['مسحوبات بعد الإقفال', negz(r2(cout - rc.drawCum))]] : [['الأرباح التراكمية', profitAll], ['المسحوبات', cout ? -r2(cout) : 0]]).concat([['أرباح لسه ماتسحبتش (التراكمية − المسحوبات)', left],
+    var distRows = (rc ? rcRows('أرباح مرحّلة (لحد ') : [['الأرباح التراكمية', profitAll], ['المسحوبات', cout ? -r2(cout) : 0]]).concat([['أرباح لسه ماتسحبتش (التراكمية − المسحوبات)', left],
       ['الخزنة دلوقتي (كاش + فودافون + إنستا)', r2(cash)], ['ناقص: مستحق للموردين', -r2(sup)], ['سيولة فاضية بعد الموردين', freeCash],
       ['المبلغ اللي تقدر تسحبه فعلًا دلوقتي (الأقل من الأرباح اللي ماتسحبتش والسيولة الفاضية)', r2(canTake)]]);
     if (ar > 0.004) distRows.push(['ملاحظة: مستحق من العملاء ولسه ماتحصّلش (جزء من الأرباح عندهم)', r2(ar)]);
@@ -5527,6 +5535,25 @@ form { display: flex; flex-direction: column; gap: 14px; }
       } catch (e) { rej(e); }
     });
   }
+  var VAPID_KEY = 'BHK2DIubRexbRuM1fvY97Y3ILU5bEPnq4SO3T5oostvdZy0jCuqbkOJqD8HoRRVmupUC3ARTwwKRM3mtm__MvNM';
+  function saPush(ask) {
+    var fail = function (t) { if (ask) toast(t); };
+    try {
+      if (!VAPID_KEY || VAPID_KEY.indexOf('__') === 0) return fail('الإشعارات لسه مش متظبطة (ناقص المفتاح).');
+      if (!window.Notification || !('serviceWorker' in navigator) || !firebase.messaging || !(firebase.messaging.isSupported ? firebase.messaging.isSupported() : true)) return fail('الموبايل ده مش بيدعم الإشعارات من المتصفح.');
+      Promise.resolve(Notification.permission === 'granted' ? 'granted' : (ask ? Notification.requestPermission() : 'default')).then(function (pm) {
+        if (pm !== 'granted') { if (ask) toast('لازم تدوس «سماح» عشان الإشعارات تشتغل.'); return; }
+        return navigator.serviceWorker.ready.then(function (reg) {
+          return firebase.messaging().getToken({ vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
+        }).then(function (tk) {
+          if (!tk) return fail('معرفتش أفعّل الإشعارات.');
+          var id = 'push_' + tk.replace(/[^A-Za-z0-9]/g, '').slice(-32), cur = (state.settings || {})[id];
+          if (cur && cur.token === tk) { if (ask) toast('الإشعارات شغالة على الموبايل ده. هتيجيلك كل يوم ٨ الصبح.'); return; }
+          return put('settings', id, { kind: 'push', token: tk, ts: Date.now(), ua: String(navigator.userAgent || '').slice(0, 80) }).then(function () { if (ask) toast('اتفعّلت. هتيجيلك إشعار كل يوم ٨ الصبح.'); });
+        });
+      }).catch(function () { fail('معرفتش أفعّل الإشعارات. جرّب تاني.'); });
+    } catch (e) { fail('معرفتش أفعّل الإشعارات.'); }
+  }
   function saBackup() {
     if (SA.busy) return; SA.busy = true; toast('بجهّز النسخة الاحتياطية…');
     var out = { app: 'daftar-mahal', at: new Date().toISOString(), data: {} };
@@ -5594,7 +5621,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     bar.innerHTML = '<button type="button" class="btn sm" id="sa-bk">نسخة احتياطية</button>' +
       '<button type="button" class="btn sm ghost" id="sa-imp">استيراد</button>' +
       '<button type="button" class="btn sm ghost" id="sa-gs">بحث</button><button type="button" class="btn sm ghost" id="sa-auto">نسخ تلقائية</button>' +
-      '<button type="button" class="btn sm ghost" id="sa-out">خروج</button><span class="who"></span>';
+      '<button type="button" class="btn sm ghost" id="sa-push">إشعارات الأوردرات</button><button type="button" class="btn sm ghost" id="sa-out">خروج</button><span class="who"></span>';
     saEl('sync').parentNode.appendChild(bar);
     var of = document.createElement('div'); of.id = 'sa-off'; of.hidden = true; saEl('sync').parentNode.appendChild(of);
     window.addEventListener('online', function () { SA.fails = 0; saPing(); }); window.addEventListener('offline', function () { SA.fails = 9; saSetOn(false); });
@@ -5609,6 +5636,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     saEl('sa-bk').addEventListener('click', saBackup);
     saEl('sa-gs').addEventListener('click', function () { openModal(gsHtml(), 'gsearch'); });
     saEl('sa-auto').addEventListener('click', bkModal);
+    saEl('sa-push').addEventListener('click', function () { saPush(true); });
+    try { if (window.Notification && Notification.permission === 'granted') saPush(false); } catch (e) {}
     var wt = setInterval(function () { if (COLS.every(function (c) { return state.loaded[c]; })) { clearInterval(wt); saAuto(); } }, 2500);
     saEl('sa-imp').addEventListener('click', function () { saEl('sa-file').click(); });
     saEl('sa-out').addEventListener('click', function () { SA.auth.signOut().then(function () { location.reload(); }); });
