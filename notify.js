@@ -11,7 +11,13 @@ function addDay(d) { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTC
 async function main() {
   const c = cairo(), force = process.env.FORCE === 'true';
   if (c.hour !== 8 && !force) { console.log('مش ميعاد الإشعار (الساعة ' + c.hour + ' بتوقيت القاهرة).'); return; }
-  admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
+  const raw = String(process.env.FIREBASE_SERVICE_ACCOUNT || '').trim();
+  console.log('طول المفتاح: ' + raw.length + '، أول حرف: ' + (raw[0] || 'فاضي'));
+  if (!raw) throw new Error('المفتاح فاضي: السر FIREBASE_SERVICE_ACCOUNT مش واصل.');
+  let key;
+  try { key = JSON.parse(raw); } catch (e) { throw new Error('المفتاح مش JSON سليم: ' + e.message); }
+  if (!key.private_key || !key.client_email) throw new Error('ده مش ملف مفتاح السيرفر (ناقص private_key). الأنواع الموجودة: ' + Object.keys(key).slice(0, 8).join(', '));
+  admin.initializeApp({ credential: admin.credential.cert(key) });
   const db = admin.firestore(), today = c.date, tmr = addDay(today);
   const inv = await db.collection('invoices').get();
   let late = 0, tod = 0, tom = 0, none = 0;
