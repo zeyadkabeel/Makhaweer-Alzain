@@ -27,7 +27,7 @@ function fixJson(t) {
 
 async function main() {
   const c = cairo(), force = process.env.FORCE === 'true';
-  if (c.hour !== 8 && !force) { console.log('مش ميعاد الإشعار (الساعة ' + c.hour + ' بتوقيت القاهرة).'); return; }
+  if (c.hour < 5 && !force) { console.log('بدري على الإشعار (الساعة ' + c.hour + ' بتوقيت القاهرة).'); return; }
   const raw = String(process.env.FIREBASE_SERVICE_ACCOUNT || '').trim();
   console.log('طول المفتاح: ' + raw.length + '، أول حرف: ' + (raw[0] || 'فاضي'));
   if (!raw) throw new Error('المفتاح فاضي: السر FIREBASE_SERVICE_ACCOUNT مش واصل.');
@@ -36,6 +36,9 @@ async function main() {
   if (!key.private_key || !key.client_email) throw new Error('ده مش ملف مفتاح السيرفر (ناقص private_key). الأنواع الموجودة: ' + Object.keys(key).slice(0, 8).join(', '));
   admin.initializeApp({ credential: admin.credential.cert(key) });
   const db = admin.firestore(), today = c.date, tmr = addDay(today);
+  const stRef = db.collection('settings').doc('pushstate');
+  if (!force) { const st = await stRef.get(); if (st.exists && st.data().last === c.date) { console.log('الإشعار اتبعت النهاردة قبل كده.'); return; } }
+  await stRef.set({ kind: 'pushstate', last: c.date, ts: Date.now() });
   const inv = await db.collection('invoices').get();
   let late = 0, tod = 0, tom = 0, none = 0;
   inv.forEach(doc => {
