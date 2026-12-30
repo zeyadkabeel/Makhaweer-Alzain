@@ -609,7 +609,29 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var gone = Object.keys(state.cphotos).filter(function (k) { return state.cphotos[k].itemId === id && !keep[k]; });
     await pool(gone.map(function (k) { return function () { return ack(state.db.collection('cphotos').doc(k).delete()); }; }), 3);
   }
-  function ack(pr) { if (SA.online === false) { try { pr.catch(function () {}); } catch (e) {} return Promise.resolve(); } return pr; }
+  var SLOW = { n: 0, t1: 0, t2: 0 };
+  function slowBanner(txt) {
+    try {
+      var el = document.getElementById('slowsave');
+      if (!txt) { if (el) el.remove(); return; }
+      if (!el) { el = document.createElement('div'); el.id = 'slowsave'; el.setAttribute('role', 'status'); el.style.cssText = 'position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:99999;background:#7a4b00;color:#fff;padding:12px 14px;border-radius:12px;font-size:15px;line-height:1.5;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.3)'; document.body.appendChild(el); }
+      el.textContent = txt;
+    } catch (e) {}
+  }
+  function slowDone() {
+    SLOW.n = Math.max(0, SLOW.n - 1);
+    if (SLOW.n === 0) { clearTimeout(SLOW.t1); clearTimeout(SLOW.t2); slowBanner(''); }
+  }
+  function ack(pr) {
+    if (SA.online === false) { try { pr.catch(function () {}); } catch (e) {} return Promise.resolve(); }
+    if (SLOW.n === 0) {
+      clearTimeout(SLOW.t1); clearTimeout(SLOW.t2);
+      SLOW.t1 = setTimeout(function () { if (SLOW.n > 0) slowBanner('لسه بيتحفظ… النت أو السيرفر بطيء. متقفلش التطبيق ومتدوسش حفظ تاني.'); }, 12000);
+      SLOW.t2 = setTimeout(function () { if (SLOW.n > 0) slowBanner('الحفظ واقف من أكتر من دقيقة. استنى شوية، ولو فضل واقف اقفل التطبيق وافتحه وراجع «فحص الحسابات» قبل ما تعيد العملية.'); }, 60000);
+    }
+    SLOW.n++;
+    return pr.then(function (v) { slowDone(); return v; }, function (e) { slowDone(); throw e; });
+  }
   function offBlock(what) {
     if (SA.online !== false) return false;
     toast('إنت أوفلاين. ' + what + ' مقفولة لحد ما النت يرجع، عشان المخزون والترقيم ما يتلخبطوش.');
@@ -724,13 +746,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
       if (!state.invoices[x.invoiceId]) add('orph:pa:' + x.id, 'err', 'دفعة لفاتورة مش موجودة: ' + describeDoc('payments', x), { col: 'payments', id: x.id });
     });
     arr(state.invoices).forEach(function (iv) {
-      if (!iv.pm || iv.status === 'cancelled') return;
-      var miss = [], lines = iv.lines || [];
-      lines.forEach(function (l, k) { if (!state.moves[iv.id + '_m' + k]) miss.push('حركة سطر ' + (k + 1)); });
-      var inc = state.money[iv.id + '_inc'], cg = state.money[iv.id + '_cogs'];
-      if (!inc) miss.push('قيد الإيراد'); else if (Math.abs((inc.amount || 0) - (iv.total || 0)) > 0.01) miss.push('مبلغ الإيراد مش مطابق للفاتورة');
-      if (!cg) miss.push('قيد التكلفة');
-      if (miss.length) add('inv:' + iv.id, 'err', 'فاتورة ' + invNo(iv.no) + ' ناقصها: ' + miss.join('، ') + '. افتح الفاتورة واحفظها تاني عشان تتصلّح.');
+      var miss = invMissing(iv);
+      if (miss.length) add('inv:' + iv.id, 'err', 'فاتورة ' + invNo(iv.no) + ' ناقصها: ' + miss.join('، ') + '. دوس «كمّل القيود» أو افتح الفاتورة واحفظها تاني.', { inv: iv.id });
     });
     var tr = treasury();
     METHODS.forEach(function (m) { if (tr[m[0]] < -0.004) add('tneg:' + m[0], 'warn', 'رصيد ' + m[1] + ' بالسالب (' + fmt(tr[m[0]]) + ' ج.م). ممكن تضيف رصيد افتتاحي من الخزنة.'); });
@@ -857,7 +874,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     else {
       h += '<ul class="list">' + errs.concat(warns).map(function (e) {
         return '<li class="mrow"><div><span class="pill ' + (e.sev === 'err' ? 'p-out' : 'p-adj') + '">' + (e.sev === 'err' ? 'مشكلة' : 'تنبيه') + '</span></div><div class="meta" style="grid-column:1/-1">' + esc(e.msg) + '</div>' +
-          (e.fix ? '<div class="rowact"><button type="button" class="btn sm" data-act="fix-orph" data-col="' + e.fix.col + '" data-id="' + e.fix.id + '">نضّفه</button></div>' : '') + '</li>';
+          (e.fix && e.fix.inv ? '<div class="rowact"><button type="button" class="btn sm primary" data-act="fix-inv" data-id="' + e.fix.inv + '">كمّل القيود</button></div>' : e.fix ? '<div class="rowact"><button type="button" class="btn sm" data-act="fix-orph" data-col="' + e.fix.col + '" data-id="' + e.fix.id + '">نضّفه</button></div>' : '') + '</li>';
       }).join('') + '</ul>';
     }
     h += '<p class="hint">الفحص بيشتغل لحظياً على بياناتك. "نضّفه" بيلغي القيد اليتيم (بيتحفظ في الملغي وتقدر ترجّعه).</p></section>';
@@ -1399,6 +1416,52 @@ form { display: flex; flex-direction: column; gap: 14px; }
     return l;
   }
 
+  function invMissing(iv) {
+    if (!iv.pm || iv.status === 'cancelled') return [];
+    var miss = [], lines = iv.lines || [];
+    lines.forEach(function (l, k) { if (!state.moves[iv.id + '_m' + k]) miss.push('حركة سطر ' + (k + 1)); });
+    var inc = state.money[iv.id + '_inc'], cg = state.money[iv.id + '_cogs'];
+    if (!inc) miss.push('قيد الإيراد'); else if (Math.abs((inc.amount || 0) - (iv.total || 0)) > 0.01) miss.push('مبلغ الإيراد مش مطابق للفاتورة');
+    if (!cg) miss.push('قيد التكلفة');
+    return miss;
+  }
+  function fixInvHtml(iv) {
+    var paid = invPaid(iv), rem = invRemain(iv);
+    return '<form id="mform" data-kind="fixinv" novalidate><h2 id="mtitle">كمّل قيود فاتورة ' + invNo(iv.no) + '</h2>' +
+      '<p class="meta">ناقصها: ' + esc(invMissing(iv).join('، ')) + '</p>' +
+      '<p style="margin:10px 0;font-weight:700;line-height:1.8">إجمالي الفاتورة <bdi>' + fmt(r2(iv.total || 0)) + '</bdi> · مدفوع <bdi>' + fmt(r2(paid)) + '</bdi> · باقي <bdi>' + fmt(r2(rem)) + '</bdi></p>' +
+      '<p class="meta">المخزون والمبيعات والتكلفة هيترجّعوا من بيانات الفاتورة. لو في فلوس اتحصّلت ومش مسجّلة، اكتبها هنا، ولو مفيش سيب الخانة فاضية.</p>' +
+      '<div class="field"><label for="fx-a">اتحصّل كام دلوقتي (ج.م)</label><input id="fx-a" inputmode="decimal" placeholder="سيبها فاضية لو مفيش" autocomplete="off"></div>' +
+      methodSel('fx-m', 'cash', 'اتحصّل في') +
+      '<div class="field"><label for="f-date">تاريخ التحصيل</label><input type="date" id="f-date" value="' + today() + '"></div>' +
+      '<p class="err" id="merr" role="alert"></p><div class="mact"><button type="submit" class="btn primary" id="f-save">تأكيد</button><button type="button" class="btn" data-act="close">رجوع</button></div></form>';
+  }
+  function fixInvoice(id) {
+    var iv = state.invoices[id]; if (!iv || !invMissing(iv).length) { render(); return; }
+    if (offBlock('تكميل قيود الفاتورة')) return;
+    state.fixinv = id; openModal(fixInvHtml(iv), 'fixinv');
+  }
+  async function saveFixInv() {
+    var id = state.fixinv, iv = state.invoices[id]; if (!iv) { closeModal(); return; }
+    var raw = String($('#fx-a').value || '').trim(), amt = raw === '' ? 0 : optNum(raw), date = $('#f-date').value || today();
+    if (isNaN(amt) || amt < 0) return err('المبلغ لازم يكون رقم.', 'fx-a');
+    if (amt > invRemain(iv) + 0.004) return err('المبلغ أكبر من الباقي (' + fmt(invRemain(iv)) + ').', 'fx-a');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return err('اختار التاريخ.', 'f-date');
+    state.saving = true; $('#f-save').disabled = true;
+    try {
+      var w = invoiceWrites(Object.assign({}, iv, { custId: iv.customerId || '' })).filter(function (x) {
+        if (x[0] === 'invoices') return false;
+        var ex = state[x[0]][x[1]];
+        if (!ex) return true;
+        return x[1] === id + '_inc' && Math.abs((ex.amount || 0) - (iv.total || 0)) > 0.01;
+      }), n = 0;
+      await pool(w.map(function (x) { return function () { n++; return put(x[0], x[1], x[2]); }; }), 4);
+      if (amt > 0.004) await put('payments', uid(), { invoiceId: id, customerId: iv.customerId || '', amount: r2(amt), method: $('#fx-m').value || 'cash', date: date, note: 'تحصيل اتسجّل عند تكميل القيود', ts: Date.now() });
+      await logAudit('edit', 'تكميل قيود فاتورة ' + invNo(iv.no) + ' (' + w.length + ' قيد)' + (amt > 0.004 ? ' + تحصيل ' + fmt(r2(amt)) : ''), 'تكميل قيود');
+      state.saving = false; closeModal(); render();
+      toast('اتكمّلت قيود الفاتورة ' + invNo(iv.no) + (amt > 0.004 ? ' وسُجّل التحصيل.' : '.'));
+    } catch (e) { fail(e); state.saving = false; var b = $('#f-save'); if (b) b.disabled = false; }
+  }
   function invoiceWrites(iv) {
     var gross = 0, cogs = 0, w = [], tag = 'فاتورة ' + pad4(iv.no), who = iv.cname ? ' · ' + iv.cname : '';
     iv.lines.forEach(function (l, k) {
@@ -3045,9 +3108,10 @@ form { display: flex; flex-direction: column; gap: 14px; }
     state.saving = true; $('#f-save').disabled = true; $('#f-save').textContent = 'بيتحفظ…';
     try {
       var stale = arr(state.moves).filter(function (m) { return m.invoiceId === iv.id && !keep[m.id]; });
+      if (!old) await put(invDoc[0], invDoc[1], invDoc[2]);
       await pool(ops.concat(shipTasks, rest.map(function (w) { return function () { return put(w[0], w[1], w[2]); }; }),
         stale.map(function (m) { return function () { return del('moves', m.id); }; })), 8);
-      await put(invDoc[0], invDoc[1], invDoc[2]);
+      if (old) await put(invDoc[0], invDoc[1], invDoc[2]);
       if (shipNote) { try { await logAudit('edit', 'فاتورة ' + invNo(iv.no) + ' · ' + shipNote, 'تعديل الشحن من الفاتورة'); } catch (e2) {} }
       closeModal(); render();
       toast(old ? 'اتحدّثت الفاتورة وكل قيودها.' : 'اتحفظت الفاتورة وسُجّلت في الإيرادات.');
@@ -3785,7 +3849,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v87 · علامة التسوية على الأوردرات ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v90 · تكميل القيود مع التحصيل ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
@@ -3805,6 +3869,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
     else if (state.tab === 'report') v.innerHTML = viewReport();
     else if (state.tab === 'check') v.innerHTML = viewCheck();
     else v.innerHTML = viewSummary();
+    try {
+      if (state.tab !== 'check' && state.loaded && state.loaded.invoices && state.loaded.moves && state.loaded.money) {
+        var bad = arr(state.invoices).filter(function (iv) { return invMissing(iv).length; });
+        if (bad.length) v.insertAdjacentHTML('afterbegin', '<div class="notice" role="alert" style="margin:0 0 12px;background:#fde8e6;border:1px solid #c0392b;color:#7a1f14"><span>فيه <b>' + bad.length + '</b> فاتورة ناقصة قيود (المخزون أو المبيعات مش مظبوطين). ' + bad.slice(0, 3).map(function (iv) { return invNo(iv.no); }).join('، ') + '</span><button type="button" class="btn sm" data-act="goto-check">افتح فحص الحسابات</button></div>');
+      }
+    } catch (e) {}
 
     applyFilter();
     if (act) {
@@ -5429,6 +5499,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
     },
     'void-ask': function (b) { openModal(voidModalHtml(b.dataset.key), 'void'); },
     'clear-ask': function () { openModal(clearModalHtml(), 'clear'); },
+    'fix-inv': function (b) { fixInvoice(b.dataset.id); },
+    'goto-check': function () { setTab('check'); },
     'fix-orph': function (b) { fixOrphan(b.dataset.col, b.dataset.id); },
     'restore': function (b) {
       if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'تأكيد الاسترجاع'; return; }
@@ -5468,7 +5540,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     if ({ invoice: 'حفظ الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', pmsg: 'تسجيل تحصيل البريد', codel: 'تسليمات الشركة', ordquick: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k] && offBlock({ invoice: 'الفواتير', cancel: 'إلغاء الفواتير', void: 'إلغاء العمليات', clear: 'المسح', ordship: 'تسليم الأوردرات', pmsg: 'تسجيل تحصيل البريد', codel: 'تسليمات الشركة', ordquick: 'تسليم الأوردرات', orddeliver: 'تسليم الأوردرات', ordret: 'المرتجعات', ordrcv: 'استلام المرتجعات' }[k])) return;
     if (k === 'move' && ev.target.dataset.type !== 'in' && offBlock('حركات المخزون غير الوارد (صادر وجرد وهدايا)')) return;
     if (k === 'xchg') { if (!offBlock('الاستبدال مع المورد')) saveXchg(ev.target); return; }
-    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'ordquick') saveOrdQuick(); else if (k === 'pmsg') savePm(); else if (k === 'codel') saveCd(); else if (k === 'ordwb') saveOrdWb(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else if (k === 'invcount') saveInvCount(); else if (k === 'trcount') saveTrCount(); else if (k === 'yclose') saveClose(); else if (k === 'social') saveSocial(); else saveMoney(ev.target);
+    if (k === 'item') saveItem(); else if (k === 'move') saveMove(ev.target); else if (k === 'invoice') saveInvoice(); else if (k === 'fixinv') saveFixInv(); else if (k === 'cust') saveCust(ev.target); else if (k === 'pay') savePay(); else if (k === 'spay') saveSupPay(); else if (k === 'cancel') saveCancel(); else if (k === 'refund') saveRefund(); else if (k === 'purchase') savePurchase(); else if (k === 'void') saveVoid(); else if (k === 'clear') saveClear(); else if (k === 'sup') saveSup(); else if (k === 'tm') saveTm(); else if (k === 'ordship') saveOrdShip(); else if (k === 'ordquick') saveOrdQuick(); else if (k === 'pmsg') savePm(); else if (k === 'codel') saveCd(); else if (k === 'ordwb') saveOrdWb(); else if (k === 'orddeliver') saveOrdDeliver(); else if (k === 'ordsettle') saveSettle(); else if (k === 'cocfg') saveCocfg(); else if (k === 'trmgr') saveTrMgr(); else if (k === 'ordret') saveOrdReturn(); else if (k === 'ordrcv') saveOrdRcv(); else if (k === 'invcount') saveInvCount(); else if (k === 'trcount') saveTrCount(); else if (k === 'yclose') saveClose(); else if (k === 'social') saveSocial(); else saveMoney(ev.target);
   });
   document.addEventListener('input', function (ev) {
     var t = ev.target;
