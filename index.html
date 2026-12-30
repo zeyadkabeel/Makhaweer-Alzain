@@ -1554,7 +1554,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
   function setBadge(iv) {
     if (iv.setl) return ' · <span class="good">اتسوّى · رسوم ' + fmt(iv.setl.fee || 0) + '</span>';
     var cp = state.payments[iv.id + '_cod'];
-    return cp && cp.method === 'ship' ? ' · <span class="bad">فلوسه لسه عند الشركة</span>' : '';
+    if (!(cp && cp.method === 'ship')) return '';
+    var co = String(iv.shipco || cp.shipco || '').trim();
+    if (!state.sbc) state.sbc = {};
+    if (!state.sbc[co]) { var o = {}; settleOpen(co).orders.forEach(function (x) { if (x.col > 0.004) o[x.iv.id] = 1; }); state.sbc[co] = o; }
+    return state.sbc[co][iv.id] ? ' · <span class="bad">فلوسه لسه عند الشركة</span>' : ' · <span class="good">اتسوّى</span>';
   }
   function sdateBadge(iv) {
     var k = ostOf(iv); if (!iv.sdate || k === 'shipped' || k === 'delivered' || k === 'returned') return '';
@@ -3767,6 +3771,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   }
 
   function render() {
+    state.sbc = null;
     rebuildMethods();
     var act = document.activeElement && document.activeElement.id;
     var caret = null;
@@ -3780,7 +3785,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
     var ready = allLoaded();
     var sync = 'جاري تحميل بياناتك…';
     if (ready) {
-      if (state.mode === 'db') sync = 'أونلاين · v86 · المشتريات برّه المصروفات ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
+      if (state.mode === 'db') sync = 'أونلاين · v87 · علامة التسوية على الأوردرات ' + Object.keys(state.cphotos || {}).length + (state.loaded.cphotos ? '' : ' (بتتحمّل)');
       else sync = state.localOk ? 'بيتحفظ على الجهاز ده بس' : 'الحفظ مش شغال في المتصفح ده، والبيانات هتضيع لما تقفل الصفحة';
     }
     $('#sync').textContent = sync;
