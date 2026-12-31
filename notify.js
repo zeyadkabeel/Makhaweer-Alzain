@@ -27,7 +27,7 @@ function fixJson(t) {
 
 async function main() {
   const c = cairo(), force = process.env.FORCE === 'true';
-  if (c.hour < 5 && !force) { console.log('بدري على الإشعار (الساعة ' + c.hour + ' بتوقيت القاهرة).'); return; }
+  if (c.hour < 1 && !force) { console.log('بدري على الإشعار (الساعة ' + c.hour + ' بتوقيت القاهرة).'); return; }
   const raw = String(process.env.FIREBASE_SERVICE_ACCOUNT || '').trim();
   console.log('طول المفتاح: ' + raw.length + '، أول حرف: ' + (raw[0] || 'فاضي'));
   if (!raw) throw new Error('المفتاح فاضي: السر FIREBASE_SERVICE_ACCOUNT مش واصل.');
@@ -64,7 +64,7 @@ async function main() {
   if (!tokens.length) { console.log('مفيش موبايل مفعّل.'); return; }
   const res = await admin.messaging().sendEachForMulticast({
     tokens, data: { title: 'أوردرات محتاجة شحن', body: lines.join('\n') },
-    webpush: { headers: { Urgency: 'high', TTL: '7200' } }
+    webpush: { headers: { Urgency: 'high', TTL: '43200' } }
   });
   console.log('اتبعت لـ ' + res.successCount + '، فشل ' + res.failureCount);
   for (let i = 0; i < res.responses.length; i++) {
