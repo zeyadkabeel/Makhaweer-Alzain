@@ -59,14 +59,18 @@ async function main() {
   if (none) lines.push('من غير ميعاد شحن: ' + none);
   if (!lines.length) { console.log('مفيش أوردرات محتاجة متابعة.'); return; }
   const set = await db.collection('settings').where('kind', '==', 'push').get();
-  const tokens = [], ids = {};
-  set.forEach(x => { const t = x.data().token; if (t) { tokens.push(t); ids[t] = x.id; } });
+  const tokens = [], ids = {}, info = {};
+  set.forEach(x => { const d = x.data(), t = d.token; if (t) { tokens.push(t); ids[t] = x.id; info[t] = { ua: String(d.ua || '').slice(0, 90), ts: d.ts ? new Date(d.ts).toISOString() : '' }; } });
   if (!tokens.length) { console.log('مفيش موبايل مفعّل.'); return; }
   const res = await admin.messaging().sendEachForMulticast({
     tokens, data: { title: 'أوردرات محتاجة شحن', body: lines.join('\n') },
     webpush: { headers: { Urgency: 'high', TTL: '43200' } }
   });
   console.log('اتبعت لـ ' + res.successCount + '، فشل ' + res.failureCount);
+  for (let i = 0; i < res.responses.length; i++) {
+    const r = res.responses[i], f = info[tokens[i]] || {};
+    console.log('جهاز ' + (i + 1) + ': ' + (r.success ? 'نجح' : 'فشل (' + (r.error && r.error.code) + ')') + ' | اتسجّل ' + f.ts + ' | ' + f.ua);
+  }
   for (let i = 0; i < res.responses.length; i++) {
     const r = res.responses[i];
     if (!r.success && r.error && /registration-token-not-registered|invalid-registration-token/.test(r.error.code)) await db.collection('settings').doc(ids[tokens[i]]).delete();
